@@ -7,7 +7,6 @@ const CREDIT_NORMAL: ReadonlySet<LedgerAccountType> = new Set([
   "ESCROW",
   "SUPPLIER_BALANCE",
   "RESELLER_BALANCE",
-  "RUNNER_BALANCE",
   "PLATFORM_REVENUE",
   "REFUNDS",
   "PAYOUTS_IN_TRANSIT",
@@ -27,7 +26,10 @@ export async function accountBalanceKobo(db: DbLike, type: LedgerAccountType, ow
   return CREDIT_NORMAL.has(type) ? -raw : raw;
 }
 
-/** Available (withdrawable) balance for a user's supplier, reseller or runner earnings. */
-export function userBalanceKobo(db: DbLike, userId: string, type: "SUPPLIER_BALANCE" | "RESELLER_BALANCE" | "RUNNER_BALANCE") {
+/**
+ * Available (withdrawable) balance for a user's supplier or reseller earnings. A supplier balance can be
+ * negative after pay-on-delivery orders: the supplier collected the cash and owes the reseller's margin.
+ */
+export function userBalanceKobo(db: DbLike, userId: string, type: "SUPPLIER_BALANCE" | "RESELLER_BALANCE") {
   return accountBalanceKobo(db, type, userId);
 }

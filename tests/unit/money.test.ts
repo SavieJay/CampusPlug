@@ -104,3 +104,14 @@ describe("conversions", () => {
     expect(() => koboFromDb(2n ** 60n)).toThrow(MoneyError);
   });
 });
+
+describe("formatBps", () => {
+  it("formats basis points as a short percentage", async () => {
+    const { formatBps } = await import("@/lib/money");
+    expect(formatBps(200)).toBe("2%");
+    expect(formatBps(250)).toBe("2.5%");
+    expect(formatBps(1234)).toBe("12.34%");
+    expect(formatBps(0)).toBe("0%");
+    expect(formatBps(10_000)).toBe("100%");
+  });
+});

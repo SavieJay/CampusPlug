@@ -86,10 +86,11 @@ enum MarginType {
   PERCENT // marginValue is bps of the unit base price
 }
 
+/// The supplier arranges every delivery and receives the delivery fee (DECISIONS D20).
 enum DeliveryMethod {
-  PICKUP_POINT
-  CAMPUS_RUNNER
-  SUPPLIER_ARRANGED
+  PICKUP_POINT // supplier drops the item at a campus pickup point; buyer collects
+  CAMPUS_DELIVERY // supplier (or a runner they assign) brings it to the buyer's hostel/department
+  SUPPLIER_ARRANGED // other campuses or off-campus, with a tracking note
 }
 
 enum OrderStatus {
@@ -115,8 +116,15 @@ enum ActorType {
 
 enum PaymentProvider {
   MOCK
+  OPAY
   PAYSTACK
   FLUTTERWAVE
+}
+
+/// What a payment is for. Suppliers pay for boosts through the same payment flow as buyers.
+enum PaymentPurpose {
+  ORDER
+  BOOST
 }
 
 enum PaymentMethod {
@@ -137,10 +145,9 @@ enum PaymentStatus {
 enum LedgerAccountType {
   BUYER_PAYMENTS // clearing account for money received from the gateway
   ESCROW // held for orders until completion
-  SUPPLIER_BALANCE
+  SUPPLIER_BALANCE // may go negative after pay-on-delivery orders (margin owed to the reseller)
   RESELLER_BALANCE
-  RUNNER_BALANCE
-  PLATFORM_REVENUE
+  PLATFORM_REVENUE // 2% of reseller margins + boost sales
   REFUNDS // owed back to buyers
   PAYOUTS_IN_TRANSIT // sent to the transfer provider, not yet settled
   GATEWAY_FEES // processing fees absorbed by the platform
@@ -154,13 +161,14 @@ enum LedgerTxnType {
   PAYOUT_INITIATED
   PAYOUT_SETTLED
   PAYOUT_FAILED
+  POD_SETTLED // pay-on-delivery: margin moved from the supplier's balance to the reseller and platform
+  BOOST_PURCHASED
   ADJUSTMENT
 }
 
 enum PayoutSource {
   SUPPLIER
   RESELLER
-  RUNNER
 }
 
 enum PayoutStatus {
@@ -207,6 +215,14 @@ enum ReportStatus {
   OPEN
   ACTIONED
   DISMISSED
+}
+
+enum BoostStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  REFUNDED
 }
 
 enum NotificationChannel {
@@ -292,18 +308,18 @@ model OtpChallenge {
 // ───────────────────────────── Campuses ─────────────────────────────
 
 model Campus {
-  id                   String   @id @default(cuid())
-  slug                 String   @unique
-  name                 String
-  shortName            String
-  city                 String
-  state                String
-  isActive             Boolean  @default(true)
-  /// Defaults used when a hostel or pickup point has no zone.
-  defaultPickupFeeKobo Int      @default(0)
-  defaultRunnerFeeKobo Int      @default(20000)
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  id                     String   @id @default(cuid())
+  slug                   String   @unique
+  name                   String
+  shortName              String
+  city                   String
+  state                  String
+  isActive               Boolean  @default(true)
+  /// Suggested delivery fees, used to pre-fill a supplier's delivery rates. Suppliers set their own.
+  defaultPickupFeeKobo   Int      @default(0)
+  defaultDeliveryFeeKobo Int      @default(20000)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 
   zones                DeliveryZone[]
   hostels              Hostel[]
@@ -312,18 +328,20 @@ model Campus {
   suppliers            SupplierProfile[]
   storefronts          Storefront[]
   runners              RunnerProfile[]
+  supplierRates        SupplierDeliveryRate[]
   products             Product[]
   orders               Order[]
   studentVerifications StudentVerification[]
 }
 
+/// Area of a campus with suggested delivery fees (suppliers set the fees they actually charge).
 model DeliveryZone {
-  id            String   @id @default(cuid())
-  campusId      String
-  name          String
-  pickupFeeKobo Int      @default(0)
-  runnerFeeKobo Int      @default(20000)
-  createdAt     DateTime @default(now())
+  id              String   @id @default(cuid())
+  campusId        String
+  name            String
+  pickupFeeKobo   Int      @default(0)
+  deliveryFeeKobo Int      @default(20000)
+  createdAt       DateTime @default(now())
 
   campus       Campus        @relation(fields: [campusId], references: [id], onDelete: Cascade)
   hostels      Hostel[]
@@ -383,10 +401,32 @@ model SupplierProfile {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  campus   Campus?   @relation(fields: [campusId], references: [id])
-  products Product[]
-  orders   Order[]
+  user          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campus        Campus?                @relation(fields: [campusId], references: [id])
+  products      Product[]
+  orders        Order[]
+  deliveryRates SupplierDeliveryRate[]
+  boosts        ProductBoost[]
+}
+
+/// What a supplier charges to deliver to a campus by a given method. No row = method not offered there.
+/// The fee is paid by the buyer and goes to the supplier (DECISIONS D20).
+model SupplierDeliveryRate {
+  id         String         @id @default(cuid())
+  supplierId String
+  campusId   String
+  method     DeliveryMethod
+  feeKobo    Int
+  isActive   Boolean        @default(true)
+  /// Shown to buyers, e.g. "Delivered within 24 hours" or "GIG Logistics, 2–3 days".
+  note       String?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  supplier SupplierProfile @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  campus   Campus          @relation(fields: [campusId], references: [id])
+
+  @@unique([supplierId, campusId, method])
 }
 
 model ResellerProfile {
@@ -403,6 +443,8 @@ model ResellerProfile {
   orders      Order[]
 }
 
+/// A student who delivers on campus. Suppliers assign runners to orders and pay them directly;
+/// runners have no balance on the platform (DECISIONS D20).
 model RunnerProfile {
   id          String   @id @default(cuid())
   userId      String   @unique
@@ -499,6 +541,7 @@ model Product {
   storefrontItems StorefrontItem[]
   orderItems      OrderItem[]
   reports         Report[]
+  boosts          ProductBoost[]
 
   @@unique([supplierId, slug])
   @@index([status, campusId, categoryId])
@@ -617,18 +660,18 @@ model Order {
   paymentMethod  PaymentMethod
   paymentId      String?
 
-  // Money snapshot at checkout (kobo). DB CHECK: totalKobo = itemsBaseKobo + itemsMarginKobo + deliveryFeeKobo
+  // Money snapshot at checkout (kobo). DB CHECKs: totalKobo = itemsBaseKobo + itemsMarginKobo + deliveryFeeKobo;
+  // supplierEarningsKobo = itemsBaseKobo + deliveryFeeKobo; resellerEarningsKobo = itemsMarginKobo - platformFeeKobo.
   itemsBaseKobo        Int
   itemsMarginKobo      Int
+  /// Paid by the buyer, earned by the supplier, who arranges delivery.
   deliveryFeeKobo      Int
   totalKobo            Int
-  /// Platform's cut of the reseller margin.
+  /// Platform's cut of the reseller margin (2% by default).
   platformFeeKobo      Int
-  /// Flat platform fee charged to the supplier.
-  supplierFeeKobo      Int
   supplierEarningsKobo Int
   resellerEarningsKobo Int
-  /// Fee settings in force at checkout, e.g. {"platformFeeBps":1000,"supplierFlatFeeKobo":0}
+  /// Fee settings in force at checkout, e.g. {"platformFeeBps":200}
   feeSnapshot          Json
   refundedKobo         Int  @default(0)
 
@@ -714,6 +757,7 @@ model OrderEvent {
 model Payment {
   id                    String          @id @default(cuid())
   provider              PaymentProvider
+  purpose               PaymentPurpose  @default(ORDER)
   method                PaymentMethod
   /// Our reference, sent to the provider; unique so retries and webhooks are idempotent.
   reference             String          @unique
@@ -725,12 +769,18 @@ model Payment {
   authorizationUrl      String?
   /// Gateway fee reported by the provider, absorbed by the platform.
   gatewayFeeKobo        Int?
+  /// Dynamic virtual account shown to the payer for BANK_TRANSFER (valid until expiresAt).
+  transferAccountNumber String?
+  transferBankName      String?
+  transferAccountName   String?
+  expiresAt             DateTime?
   paidAt                DateTime?
   lastVerifiedAt        DateTime?
   createdAt             DateTime        @default(now())
   updatedAt             DateTime        @updatedAt
 
   orders     Order[]
+  boosts     ProductBoost[]
   ledgerTxns LedgerTransaction[]
 
   @@index([status, createdAt])
@@ -775,12 +825,14 @@ model LedgerTransaction {
   orderId        String?
   paymentId      String?
   payoutId       String?
+  boostId        String?
   description    String?
   createdAt      DateTime      @default(now())
 
   order   Order?        @relation(fields: [orderId], references: [id])
   payment Payment?      @relation(fields: [paymentId], references: [id])
   payout  Payout?       @relation(fields: [payoutId], references: [id])
+  boost   ProductBoost? @relation(fields: [boostId], references: [id])
   entries LedgerEntry[]
 
   @@index([orderId])
@@ -845,6 +897,49 @@ model Payout {
   ledgerTxns  LedgerTransaction[]
 
   @@index([userId, status])
+}
+
+// ───────────────────────────── Boosts ─────────────────────────────
+
+/// A paid visibility package suppliers can buy, e.g. "7 days" for ₦1,000. Admin-managed.
+model BoostPlan {
+  id            String   @id @default(cuid())
+  name          String
+  durationHours Int
+  priceKobo     Int
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  boosts ProductBoost[]
+}
+
+/// A boost bought for one product. While ACTIVE (startsAt ≤ now < endsAt) the product is shown first,
+/// marked "Promoted", in reseller catalogue and search results that it already matches (DECISIONS D22).
+model ProductBoost {
+  id              String      @id @default(cuid())
+  productId       String
+  supplierId      String
+  planId          String
+  /// Snapshots of the plan at purchase.
+  priceKobo       Int
+  durationHours   Int
+  status          BoostStatus @default(PENDING_PAYMENT)
+  /// Paid from the supplier's available balance instead of a new payment.
+  paidFromBalance Boolean     @default(false)
+  paymentId       String?
+  startsAt        DateTime?
+  endsAt          DateTime?
+  createdAt       DateTime    @default(now())
+
+  product    Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  supplier   SupplierProfile     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  plan       BoostPlan           @relation(fields: [planId], references: [id])
+  payment    Payment?            @relation(fields: [paymentId], references: [id])
+  ledgerTxns LedgerTransaction[]
+
+  @@index([status, endsAt])
+  @@index([productId, status])
 }
 
 // ─────────────────────────── Trust & safety ───────────────────────────
@@ -945,19 +1040,21 @@ model AuditLog {
 
 /// Single-row table (id = 1) of platform settings editable by admins.
 model PlatformConfig {
-  id                    Int      @id @default(1)
-  /// Platform's cut of the reseller margin.
-  platformFeeBps        Int      @default(1000)
-  /// Flat fee per order charged to the supplier.
-  supplierFlatFeeKobo   Int      @default(0)
-  minPayoutKobo         Int      @default(100000)
-  autoCompleteHours     Int      @default(48)
-  disputeWindowHours    Int      @default(48)
-  paymentTimeoutMinutes Int      @default(30)
-  maxOrderKobo          Int      @default(50000000)
-  podEnabled            Boolean  @default(true)
-  podMaxOrderKobo       Int      @default(1000000)
+  id                     Int      @id @default(1)
+  /// Platform's cut of the reseller margin (200 bps = 2%). The only per-order platform fee.
+  platformFeeBps         Int      @default(200)
+  minPayoutKobo          Int      @default(100000)
+  autoCompleteHours      Int      @default(48)
+  disputeWindowHours     Int      @default(48)
+  paymentTimeoutMinutes  Int      @default(30)
+  maxOrderKobo           Int      @default(50000000)
+  podEnabled             Boolean  @default(true)
+  podMaxOrderKobo        Int      @default(1000000)
   /// Completed orders a buyer phone needs before pay-on-delivery unlocks above the low-value limit.
-  podTrustedMinOrders   Int      @default(3)
-  updatedAt             DateTime @updatedAt
+  podTrustedMinOrders    Int      @default(3)
+  /// Pay on delivery stops for a supplier whose balance is below minus this amount (margin owed to resellers).
+  podMaxSupplierDebtKobo Int      @default(2000000)
+  /// Promoted products shown at the top of each catalogue page or search.
+  boostSlotsPerPage      Int      @default(3)
+  updatedAt              DateTime @updatedAt
 }

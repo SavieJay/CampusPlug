@@ -121,10 +121,17 @@ export const CAMPUSES: SeedCampus[] = [
   { slug: "unijos", shortName: "UNIJOS", name: "University of Jos", city: "Jos", state: "Plateau", hostels: ["Hall A", "Hall B", "Off-campus (Bauchi Road)"], pickupPoints: genericPickups },
 ];
 
-/** Two delivery zones per campus; hostels alternate between them. Fees in kobo. */
+/** Two delivery zones per campus; hostels alternate between them. Suggested fees in kobo (suppliers set their own). */
 export const ZONES = [
-  { name: "Inner campus", pickupFeeKobo: 0, runnerFeeKobo: 15_000 },
-  { name: "Outer campus", pickupFeeKobo: 0, runnerFeeKobo: 25_000 },
+  { name: "Inner campus", pickupFeeKobo: 0, deliveryFeeKobo: 15_000 },
+  { name: "Outer campus", pickupFeeKobo: 0, deliveryFeeKobo: 25_000 },
+];
+
+/** Boost packages suppliers can buy (DECISIONS D22). Starting prices; admins change them. */
+export const BOOST_PLANS = [
+  { name: "1 day", durationHours: 24, priceKobo: 20_000 },
+  { name: "3 days", durationHours: 72, priceKobo: 50_000 },
+  { name: "7 days", durationHours: 168, priceKobo: 100_000 },
 ];
 
 export const CATEGORIES = [
@@ -162,6 +169,7 @@ export type DemoProduct = {
   /** [label, options, stock, priceOverrideKobo?] */
   variants: [string, Record<string, string>, number, number?][];
   colour: string;
+  allowPayOnDelivery?: boolean;
 };
 
 export const DEMO_PRODUCTS: DemoProduct[] = [
@@ -192,6 +200,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
   {
     supplier: "supplierTiti",
     slug: "plantain-chips",
+    allowPayOnDelivery: true,
     title: "Plantain chips (pack of 10)",
     category: "snacks-drinks",
     description: "Crunchy plantain chips, 10 small packs. Made fresh in Lagos.",
@@ -207,6 +216,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
   {
     supplier: "supplierTiti",
     slug: "zobo-6-pack",
+    allowPayOnDelivery: true,
     title: "Zobo drink 50cl (pack of 6)",
     category: "snacks-drinks",
     description: "Chilled hibiscus drink with ginger and pineapple. Keep refrigerated.",

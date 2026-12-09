@@ -23,3 +23,34 @@ export async function createUser(db: Db, overrides: { phone?: NgPhone; name?: st
     },
   });
 }
+
+/** A supplier with one active product (one variant) on UNILAG, plus a reseller storefront. */
+export async function createCatalogueFixture(db: Db) {
+  const campus = await anyCampus(db);
+  const category = await db.category.findFirstOrThrow();
+  const suffix = `${Date.now().toString(36)}${randomInt(0, 1_000_000).toString(36)}`;
+  const supplierUser = await createUser(db, { name: "Fixture Supplier" });
+  const supplier = await db.supplierProfile.create({
+    data: { userId: supplierUser.id, businessName: `Fixture ${suffix}`, slug: `fixture-${suffix}`, campusId: campus.id },
+  });
+  const product = await db.product.create({
+    data: {
+      supplierId: supplier.id,
+      categoryId: category.id,
+      campusId: campus.id,
+      title: "Fixture product",
+      slug: `fixture-product-${suffix}`,
+      description: "A product for tests",
+      basePriceKobo: 150_000,
+      status: "ACTIVE",
+      variants: { create: [{ label: "Default", stock: 10 }] },
+    },
+    include: { variants: true },
+  });
+  const resellerUser = await createUser(db, { name: "Fixture Reseller" });
+  const reseller = await db.resellerProfile.create({
+    data: { userId: resellerUser.id, displayName: "Fixture Reseller", storefronts: { create: { slug: `fx-${suffix}`, name: "Fixture Store" } } },
+    include: { storefronts: true },
+  });
+  return { campus, supplierUser, supplier, product, resellerUser, reseller, storefront: reseller.storefronts[0]! };
+}

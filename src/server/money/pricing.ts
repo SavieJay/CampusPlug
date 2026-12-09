@@ -1,9 +1,9 @@
-import { applyBps, assertKobo, MoneyError, sumKobo, type Kobo } from "@/lib/money";
+import { applyBps, assertKobo, assertNonNegativeKobo, MoneyError, sumKobo, type Kobo } from "@/lib/money";
 
 /**
  * Pricing for one unit. `selling price = supplier base price + reseller margin`.
- * Full checkout pricing (quantities, delivery, fee split) arrives with checkout; this module holds
- * the per-unit rules shared by the catalogue, the margin calculator and storefronts.
+ * Holds the per-unit rules shared by the catalogue, margin calculator and storefronts, and the
+ * order-level fee split used at checkout.
  */
 
 export type MarginSetting = { type: "FIXED" | "PERCENT"; value: number };
@@ -31,4 +31,47 @@ export function checkMarginLimits(marginKobo: Kobo, limits: MarginLimits): Margi
 
 export function unitSellingPriceKobo(unitBaseKobo: Kobo, margin: MarginSetting): Kobo {
   return sumKobo(unitBaseKobo, unitMarginKobo(unitBaseKobo, margin));
+}
+
+/** Money for one order, as snapshotted on `Order` at checkout. DB CHECK constraints enforce the same equalities. */
+export type OrderMoney = {
+  itemsBaseKobo: Kobo;
+  itemsMarginKobo: Kobo;
+  deliveryFeeKobo: Kobo;
+  totalKobo: Kobo;
+  /** Platform's cut: `platformFeeBps` of the reseller margin. */
+  platformFeeKobo: Kobo;
+  resellerEarningsKobo: Kobo;
+  /** The supplier arranges delivery, so they earn the base price plus the delivery fee. */
+  supplierEarningsKobo: Kobo;
+};
+
+/**
+ * Splits an order's money (DECISIONS D19, D20):
+ *   buyer pays   = items base + items margin + delivery fee
+ *   platform fee = platformFeeBps of the margin, rounded half-up once on the order's total margin
+ *   reseller     = margin − platform fee
+ *   supplier     = base + delivery fee
+ */
+export function splitOrderMoney(input: {
+  itemsBaseKobo: Kobo;
+  itemsMarginKobo: Kobo;
+  deliveryFeeKobo: Kobo;
+  platformFeeBps: number;
+}): OrderMoney {
+  const { itemsBaseKobo, itemsMarginKobo, deliveryFeeKobo, platformFeeBps } = input;
+  assertKobo(itemsBaseKobo, "items base");
+  if (itemsBaseKobo <= 0) throw new MoneyError("items base must be positive");
+  assertNonNegativeKobo(itemsMarginKobo, "items margin");
+  assertNonNegativeKobo(deliveryFeeKobo, "delivery fee");
+  const platformFeeKobo = applyBps(itemsMarginKobo, platformFeeBps);
+  return {
+    itemsBaseKobo,
+    itemsMarginKobo,
+    deliveryFeeKobo,
+    totalKobo: sumKobo(itemsBaseKobo, itemsMarginKobo, deliveryFeeKobo),
+    platformFeeKobo,
+    resellerEarningsKobo: itemsMarginKobo - platformFeeKobo,
+    supplierEarningsKobo: sumKobo(itemsBaseKobo, deliveryFeeKobo),
+  };
 }

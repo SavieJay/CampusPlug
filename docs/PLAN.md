@@ -1,9 +1,8 @@
 # CampusPlug: plan, architecture and data model
 
-Status: **for review** (written before Milestone 1; Milestone 1 builds on it).
-The authoritative data model is [`prisma/schema.prisma`](../prisma/schema.prisma) plus the DB guards in
-[`prisma/migrations/*_db_guards`](../prisma/migrations). Decisions and their reasons are logged in
-[`DECISIONS.md`](../DECISIONS.md).
+Status: **reviewed** on 9 Dec 2026. Fees, delivery and pay-on-delivery follow the owner's decisions
+(DECISIONS D19–D23). The authoritative data model is [`prisma/schema.prisma`](../prisma/schema.prisma) plus the
+hand-written guards in the migrations. Decisions and their reasons are logged in [`DECISIONS.md`](../DECISIONS.md).
 
 ## 1. Architecture
 
@@ -18,94 +17,145 @@ PostgreSQL through Prisma. A background worker (same codebase, separate process)
   src/app/            routes: public storefronts, checkout, dashboards, API
   src/server/         domain services (pure TS, unit-tested, no React)
     auth/             phone OTP, sessions, RBAC guards
-    money/            kobo maths, pricing, fee split       (M3–M4)
-    ledger/           double-entry postings                 (M4)
-    orders/           state machine, delivery codes         (M4–M5)
-    payouts/          balances, transfer requests           (M5)
+    catalogue/        products, variants, images, delivery rates      (M2–M3)
+    money/            kobo maths, pricing, fee split, pay on delivery
+    ledger/           double-entry postings                           (M4)
+    orders/           state machine, delivery codes                   (M4–M5)
+    payouts/          balances, transfer requests                     (M5)
     providers/        interfaces + mock/real implementations
-       sms/   mock · Termii · Africa's Talking · WhatsApp (Termii channel)
-       payments/ mock · Paystack · Flutterwave              (M4)
-       kyc/   mock · stub provider (BVN/NIN)                (M6)
-       storage/ local-disk mock · Cloudinary/S3             (M2)
-  src/lib/            shared utilities (phone, i18n, validation)
+       sms/      mock · Termii (SMS + WhatsApp) · Africa's Talking
+       payments/ mock · OPay · Paystack                               (M4)
+       kyc/      mock · stub provider (BVN/NIN)                       (M6)
+       storage/  local disk · S3-compatible (R2, Spaces, AWS)         (M2)
+  src/lib/            shared utilities (phone, money, i18n, validation)
         │
         ▼
  PostgreSQL ── append-only ledger, CHECK constraints, deferred zero-sum trigger
         ▲
  worker (cron runner): payment reconciliation, auto-complete after 48h,
-                       payout batches, stale-order cancellation, reminders
+                       payout batches, boost expiry, stale-order cancellation
 ```
 
 Principles
 
 - **Domain logic lives in `src/server`**, not in components or route handlers, so money and state
   rules are tested without HTTP or React.
-- **Every external service sits behind an interface** with a mock, selected by env var
-  (`SMS_PROVIDER=mock|termii|africastalking`, `PAYMENTS_PROVIDER=mock|paystack|flutterwave`, …).
-  With no keys set, the whole app runs on mocks.
-- **Authorization is checked in the server code for every route and action** (`requireUser`,
-  `requireRole`, ownership checks), never only in the UI.
+- **Every external service sits behind an interface** with a mock, selected by env var. With no keys set,
+  the whole app runs on mocks.
+- **Authorization is checked in the server code for every route and action**, never only in the UI.
 - **The database protects the money.** Integer kobo everywhere, CHECK constraints on order maths,
   an append-only ledger and a commit-time trigger that rejects unbalanced ledger transactions.
-- **Low-data first.** No web fonts, server-rendered HTML, client-side WebP compression (≤200 KB),
-  lazy images, skeleton screens, and a service worker that caches the shell (and, in M7, the catalogue).
+- **Low-data first.** No web fonts, server-rendered HTML, WebP images ≤200 KB with small thumbnails,
+  lazy loading, skeleton screens, and a service worker cache.
 
 ## 2. Data model
 
-34 tables, grouped:
+37 tables, grouped:
 
 | Area | Tables | Notes |
 |---|---|---|
 | Identity | `User`, `Session`, `OtpChallenge` | Phone (E.164) is the identity. Roles are an enum array (`SUPPLIER`, `RESELLER`, `RUNNER`, `ADMIN`); buying needs no role or account. Sessions store only a SHA-256 of the cookie token. OTP codes are stored as HMACs. |
-| Campuses | `Campus`, `DeliveryZone`, `Hostel`, `PickupPoint` | Delivery fees per zone, falling back to campus defaults. Adding a campus is an admin action. |
-| Profiles & trust | `SupplierProfile`, `ResellerProfile`, `RunnerProfile`, `KycCheck`, `StudentVerification` | KYC keeps only a hash and last 4 digits of BVN/NIN. Pause ("exam mode") lives on supplier profiles and storefronts. |
-| Catalogue | `Category`, `Product`, `ProductImage`, `ProductVariant` | Every product has ≥1 variant (a "Default" one if it has no options); stock is per variant; a variant may override the base price. Supplier sets `marginMinKobo`/`marginMaxKobo`. |
-| Storefronts | `Storefront`, `StorefrontItem` | `/s/<slug>` per reseller; each item carries the reseller's margin (`FIXED` kobo or `PERCENT` bps) and a short `code` for share links `/s/<slug>/p/<code>`. |
-| Orders | `Order`, `OrderItem`, `OrderEvent` | One supplier per order. Every price, fee and earning is snapshotted at checkout; `feeSnapshot` records the rates used. `OrderEvent` is the append-only status history. |
-| Payments | `Payment`, `WebhookEvent` | `Payment.reference` and `WebhookEvent(provider, eventKey)` are unique, which makes verify/webhook processing idempotent. One payment can cover several orders (multi-item stretch). |
-| Ledger | `LedgerAccount`, `LedgerTransaction`, `LedgerEntry` | Accounts per `(type, owner)`. Entries are signed (debit +, credit −). Each transaction has an `idempotencyKey` (e.g. `capture:<ref>`, `release:<orderId>`). |
-| Payouts | `BankAccount`, `Payout` | Account name comes from the provider's resolve-account call; Paystack recipient code stored. Payout `source` says which balance it draws from. |
-| Trust & safety | `Rating`, `Dispute`, `Report` | One rating per order per target; one dispute per order; reports cover products and storefronts with prohibited-item reasons. |
-| Ops | `Notification`, `AuditLog`, `PlatformConfig` | `PlatformConfig` is a single row of admin-editable settings (fees, payout minimum, timers, pay-on-delivery limits). |
+| Campuses | `Campus`, `DeliveryZone`, `Hostel`, `PickupPoint` | Campus and zone fees are *suggested* delivery fees that pre-fill a new supplier's rates. Adding a campus is an admin action. |
+| Profiles & trust | `SupplierProfile`, `SupplierDeliveryRate`, `ResellerProfile`, `RunnerProfile`, `KycCheck`, `StudentVerification` | Suppliers set their own delivery fee per campus and method. Runners are campus helpers a supplier assigns and pays directly; they have no platform balance. KYC keeps only a hash and the last 4 digits of the BVN/NIN. |
+| Catalogue | `Category`, `Product`, `ProductImage`, `ProductVariant` | Every product has ≥1 variant (a "Default" one if it has no options); stock is per variant; a variant may override the base price. The supplier sets margin limits and whether pay on delivery is allowed, per product. |
+| Boosts | `BoostPlan`, `ProductBoost` | Suppliers pay for a time-limited boost; boosted products are shown first, marked "Promoted", in reseller catalogue and search results they already match. |
+| Storefronts | `Storefront`, `StorefrontItem` | `/s/<slug>` per reseller; each item carries the reseller's margin (`FIXED` kobo or `PERCENT` bps) and a short `code` for share links. |
+| Orders | `Order`, `OrderItem`, `OrderEvent` | One supplier per order. Every price, fee and earning is snapshotted at checkout. `OrderEvent` is the append-only status history. |
+| Payments | `Payment`, `WebhookEvent` | `purpose` is `ORDER` or `BOOST`. For bank transfer the dynamic virtual account (number, bank, name, expiry) is stored on the payment. Unique references make webhooks idempotent. |
+| Ledger | `LedgerAccount`, `LedgerTransaction`, `LedgerEntry` | Accounts per `(type, owner)`: buyer payments (gateway clearing), escrow, supplier balance, reseller balance, platform revenue, refunds, payouts in transit, gateway fees. Entries are signed (debit +, credit −). Each transaction has an idempotency key. |
+| Payouts | `BankAccount`, `Payout` | Account name comes from the provider's name-enquiry call. Payouts draw from a supplier or reseller balance. |
+| Trust & safety | `Rating`, `Dispute`, `Report` | One rating per order per target; one dispute per order; reports cover products and storefronts. |
+| Ops | `Notification`, `AuditLog`, `PlatformConfig` | `PlatformConfig` holds admin-editable settings: fee rate, payout minimum, timers, pay-on-delivery limits, boost slots. |
 
-### DB-level guarantees (migration `db_guards`)
+### DB-level guarantees
 
 - `Order`: `total = base + margin + delivery`, `platformFee ≤ margin`, `resellerEarnings = margin − platformFee`,
-  `supplierEarnings = base − supplierFee`, `0 ≤ refunded ≤ total`.
+  `supplierEarnings = base + delivery`, `0 ≤ refunded ≤ total`.
 - `OrderItem`: `unitPrice = unitBase + unitMargin`, `lineTotal = unitPrice × qty`.
-- Non-negative stock, positive prices and payouts, ratings 1–5, sane `PlatformConfig` ranges.
+- Non-negative stock and delivery fees, positive prices, payouts and boost prices, ratings 1–5, an active boost
+  must have a start and an end, sane `PlatformConfig` ranges.
 - `LedgerEntry`, `LedgerTransaction`, `OrderEvent` reject UPDATE/DELETE (and TRUNCATE for the ledger).
 - A deferred constraint trigger rejects, at commit, any ledger transaction with fewer than 2 entries or a non-zero sum.
 
-## 3. Money flow (worked example)
+## 3. Money
 
-Supplier base ₦1,500 · reseller margin ₦300 · runner delivery ₦200 · platform fee 10% of margin · supplier flat fee ₦0.
+### Fees (D19)
+
+- **Resellers:** CampusPlug takes **2% of the reseller's margin** on each sale. It's the only per-order fee.
+- **Suppliers:** no per-order fee. Suppliers can **pay for boosts** to rank first in the reseller catalogue
+  and search.
+- **Buyers:** pay the selling price plus the supplier's delivery fee. They never see the base price or the split.
+
+### Worked example: paid online
+
+Supplier base ₦1,500 · reseller margin ₦300 · campus delivery ₦200 (set by the supplier).
 
 | | Amount |
 |---|---|
 | Buyer pays | **₦2,000** (1,500 + 300 + 200) |
-| Supplier gets | ₦1,500 (base − flat fee) |
-| Reseller gets | ₦270 (300 − 10% fee) |
-| Runner gets | ₦200 |
-| Platform keeps | ₦30 |
-
-Ledger postings (all in one DB transaction with the state change):
+| Supplier gets | ₦1,700 (base + delivery fee) |
+| Reseller gets | ₦294 (300 − 2%) |
+| Platform keeps | ₦6 |
 
 | Event | Debit | Credit |
 |---|---|---|
 | Payment confirmed | `BUYER_PAYMENTS` 2,000 | `ESCROW` 2,000 |
-| Order completed | `ESCROW` 2,000 | `SUPPLIER_BALANCE` 1,500 · `RESELLER_BALANCE` 270 · `RUNNER_BALANCE` 200 · `PLATFORM_REVENUE` 30 |
-| Payout requested | `RESELLER_BALANCE` 270 | `PAYOUTS_IN_TRANSIT` 270 |
-| Transfer succeeded | `PAYOUTS_IN_TRANSIT` 270 | `BUYER_PAYMENTS` 270 |
-| Transfer failed | `PAYOUTS_IN_TRANSIT` 270 | `RESELLER_BALANCE` 270 (back to available) |
+| Order completed | `ESCROW` 2,000 | `SUPPLIER_BALANCE` 1,700 · `RESELLER_BALANCE` 294 · `PLATFORM_REVENUE` 6 |
+| Payout requested | `RESELLER_BALANCE` 294 | `PAYOUTS_IN_TRANSIT` 294 |
+| Transfer succeeded | `PAYOUTS_IN_TRANSIT` 294 | `BUYER_PAYMENTS` 294 |
+| Transfer failed | `PAYOUTS_IN_TRANSIT` 294 | `RESELLER_BALANCE` 294 (back to available) |
 | Full refund | `ESCROW` 2,000 | `REFUNDS` 2,000, then `REFUNDS` → `BUYER_PAYMENTS` when sent |
 | Gateway fee | `GATEWAY_FEES` | `BUYER_PAYMENTS` |
 
-Reseller dashboard: **pending** = earnings on orders still in escrow; **available** = `RESELLER_BALANCE`;
-**paid out** = settled payouts. Fees use integer maths with round-half-up to the kobo, and the platform fee
-is computed on the order's total margin, never per unit, so rounding happens once.
+### Worked example: pay on delivery (D21)
 
-## 4. Order lifecycle
+Same order. The buyer hands the supplier ₦2,000 in cash at delivery; no money passes through the platform.
+When the order completes, the margin is taken from the supplier's balance:
+
+| Event | Debit | Credit |
+|---|---|---|
+| Order completed (`POD_SETTLED`) | `SUPPLIER_BALANCE` 300 | `RESELLER_BALANCE` 294 · `PLATFORM_REVENUE` 6 |
+
+The supplier ends up with ₦1,700 (cash) and a balance ₦300 lower, which can go negative. Pay on delivery
+needs the supplier to allow it on the product, and an order of ₦10,000 or less **or** a buyer with 3+ completed
+orders. It stops for a supplier whose balance would fall below −₦20,000 (open pay-on-delivery orders included);
+payouts pause while a balance is negative.
+
+### Worked example: boost (D22)
+
+7-day boost at ₦1,000, paid by bank transfer: `BUYER_PAYMENTS` 1,000 → `PLATFORM_REVENUE` 1,000.
+Paid from the supplier's available balance: `SUPPLIER_BALANCE` 1,000 → `PLATFORM_REVENUE` 1,000.
+
+### Rounding and dashboards
+
+Fees use integer maths with round-half-up to the kobo, computed once on the order's total margin.
+Reseller dashboard: **pending** = earnings on orders still in escrow; **available** = `RESELLER_BALANCE`;
+**paid out** = settled payouts. Supplier dashboard adds money owed from pay-on-delivery orders.
+
+### Processing costs (open question 2)
+
+The platform absorbs payment processing. At published Paystack rates (1.5% + ₦100, the ₦100 waived under
+₦2,500, capped at ₦2,000; transfers ₦10–₦50) the example order costs about ₦30 to collect plus ₦10–₦20 to pay
+out, against ₦6 of revenue. A ₦5,000 order with a ₦500 margin costs about ₦175 to collect against ₦10.
+OPay's merchant rates aren't published; get them in writing before launch.
+
+## 4. Payments (D23)
+
+- **Primary method: bank transfer to a dynamic virtual account.** At checkout the buyer gets a one-time account
+  number for the exact amount, valid for a short window (30 minutes by default), and pays from any bank app,
+  OPay or USSD banking. Students
+  already pay this way, and it avoids card failures.
+- **Provider: OPay** (Cashier API: per-order virtual accounts, card, USSD, OPay wallet; transfer-to-bank and
+  account name enquiry for payouts). **Paystack** implements the same interface (Pay with Transfer, cards,
+  Transfers API) as the fallback. Switching is one env var.
+- **Payouts go out from the provider that holds the money**, so funds never have to be moved between providers.
+- Webhooks are verified with each provider's signature scheme, stored once per event, and confirmed with a
+  status query to the provider before any money moves. A reconciliation job
+  re-queries pending payments.
+- **Edge cases handled explicitly:** underpayment (order stays unpaid, money refunded), overpayment (order paid,
+  excess refunded), transfer after the account expired (refunded unless the order can still be filled).
+
+## 5. Order lifecycle
 
 ```
 pending_payment ─► paid_escrow ─► supplier_accepted ─► packed ─┬─► out_for_delivery ─┐
@@ -115,38 +165,38 @@ pending_payment ─► paid_escrow ─► supplier_accepted ─► packed ─┬
  (unpaid, timeout)  (supplier declines / times out)                                        └─► refunded
 ```
 
-- **Delivery code.** On payment the buyer gets a 6-digit delivery code by SMS. At handover they read it out and
-  the runner or supplier enters it: that records `delivered` *and* the buyer's confirmation, so the order completes
-  and funds are released straight away.
-- **No code at handover** (buyer absent, left with a porter, off-campus delivery): the order sits in `delivered`.
-  The buyer confirms on the tracking page (phone OTP) or opens a dispute within 48 h; otherwise it auto-completes.
-- Unpaid orders are cancelled after 30 min and their reserved stock is restored.
+- Pay-on-delivery orders skip `pending_payment` and `paid_escrow`: they start at `supplier_accepted` once the
+  supplier accepts, and settle through the supplier's balance on completion.
+- **The supplier arranges every delivery** (D20): drop-off at a pickup point, delivery to the buyer's hostel or
+  department (by the supplier or a runner they assign), or a supplier-arranged delivery to another campus with
+  a tracking note.
+- **Delivery code.** The buyer gets a 6-digit code by SMS. At handover they read it out and the supplier or runner
+  enters it: that records `delivered` *and* the buyer's confirmation, so the order completes straight away.
+- **No code at handover:** the order sits in `delivered`. The buyer confirms on the tracking page or opens a
+  dispute within 48 h; otherwise it auto-completes.
+- Unpaid orders are cancelled when the virtual account expires and their reserved stock is restored.
 
-## 5. Milestones
+## 6. Milestones
 
 Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS updated, one commit.
 
 | # | Milestone | Deliverables | Done when |
 |---|---|---|---|
-| 1 | **Foundation** | Repo, full schema + migrations + DB guards, seed (15 campuses with hostels, pickup points, zones; categories; demo supplier/reseller/admin; demo products), phone-OTP auth with sessions, roles + onboarding with NDPA consent, account deletion, role dashboard shells, PWA manifest + service worker + install prompt, i18n layer, README, DECISIONS, CI | Unit + DB integration tests pass; a user can sign in with OTP on mock SMS at 360px; app installs as a PWA |
-| 2 | **Supplier side** | Product CRUD, variants & stock, margin limits, client-side WebP compression + server validation/resizing, storage provider (local mock + Cloudinary/S3) | Supplier can list a product with photos from a phone; tests for validation and ownership |
-| 3 | **Reseller side** | Catalogue with filters, margin calculator (live price/profit), "My store", public storefront `/s/<slug>`, WhatsApp `wa.me` share, OG image card generator | Pricing/margin-limit tests; share card renders under 100 KB |
-| 4 | **Checkout & payments** | Product page + variant picker, single-product checkout with phone OTP and campus location, Paystack (with mock) behind a payment interface, webhooks (signature + idempotency), ledger postings, tracking page, reconciliation job | Tests for pricing, fee split, kobo rounding, ledger balance, webhook replay; Playwright checkout on mocks |
-| 5 | **Fulfilment & payouts** | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete job, payouts via Transfers (mocked) with resolve-account, SMS/WhatsApp-link/in-app notifications | State-machine tests; **end-to-end Playwright test of the definition of done** |
-| 6 | **Trust & admin** | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, GMV, payouts), verification badges, store pause mode | Refund/partial-refund ledger tests; admin authorization tests |
-| 7 | **Polish** | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility pass, security review (OTP rate limits, validation, authz audit), deployment notes | Lighthouse report committed; security checklist in README |
+| 1 | **Foundation** ✅ | Repo, schema + migrations + DB guards, seed, phone-OTP auth, roles + onboarding with NDPA consent, account deletion, dashboard shells, PWA, i18n, README, DECISIONS, CI | Done |
+| 2 | **Supplier side** | Product CRUD, variants & stock, margin limits, pay-on-delivery toggle, client-side WebP compression + server validation/resizing, storage provider (local + S3-compatible), delivery rate settings | Supplier can list a product with photos from a phone; tests for validation and ownership |
+| 3 | **Reseller side** | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator with take-home after 2%, "My store", storefront, WhatsApp share, image card | Pricing/margin-limit and ranking tests; share card under 100 KB |
+| 4 | **Checkout & payments** | Product page + variant picker, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Fee split, kobo rounding, ledger balance, webhook replay, wrong-amount tests; Playwright checkout on mocks |
+| 5 | **Fulfilment & payouts** | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | State-machine tests; **end-to-end Playwright test of the definition of done** |
+| 6 | **Trust & admin** | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Refund ledger tests; admin authorization tests |
+| 7 | **Polish** | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Lighthouse report committed; security checklist in README |
 
-## 6. Open questions (defaults already chosen; tell me to change any)
+## 7. Open questions
 
-1. **Delivery code completes the order immediately.** It gives sellers fast payouts but no post-handover dispute
-   window when the code was used. Alternative: still wait 48 h after a code handover.
-2. **Fees default to 10% of the reseller margin and ₦0 supplier flat fee; the platform absorbs gateway fees.**
-   On small orders the gateway's processing fee can exceed the platform's cut. Alternative: a small buyer
-   service fee shown at checkout.
-3. **Delivery fee goes to the runner** for runner delivery, **to the platform** for pickup points, and **to the
-   supplier** for supplier-arranged delivery.
-4. **Pay on delivery**: allowed when the product allows it and the order is ≤ ₦10,000, or the buyer's phone has
-   ≥ 3 completed orders. The supplier collects the cash; the reseller's margin and fees are then deducted from
-   the supplier's balance (payouts pause while it is negative).
-5. **One storefront per reseller and one supplier per order** (a multi-supplier cart becomes several orders
-   paid in one payment).
+1. **Delivery code completes the order immediately** (default kept). Fast payouts for sellers, but no
+   post-handover dispute window when the code was used. Alternative: still wait 48 h.
+2. **Who pays for payment processing?** The platform absorbs it today (see §3), which loses money on most orders
+   until boost revenue covers it. Options: a small buyer service fee shown at checkout, a higher reseller fee,
+   or accept the loss while growing. Needed before Milestone 4.
+3. **"2% from resellers" is implemented as 2% of the reseller's margin** (₦6 on a ₦300 margin). If you meant 2% of
+   the selling price, say so; it would need a rule for margins smaller than 2% of the price.
+4. **One storefront per reseller and one supplier per order** (default kept).

@@ -5,6 +5,7 @@ import { checkStoreSlug, slugify } from "@/lib/slug";
 import { randomShortCode } from "@/lib/crypto";
 import { AppError } from "@/server/errors";
 import type { Db } from "@/server/db";
+import { ensureDefaultDeliveryRates } from "@/server/catalogue/delivery-rates";
 import { revokeAllSessions } from "./sessions";
 
 /** Order states in which money or goods are still moving; accounts with these cannot be deleted. */
@@ -81,7 +82,7 @@ export async function completeOnboarding(db: Db, userId: string, raw: Onboarding
 
     if (input.becomeSupplier && !user.supplierProfile) {
       const base = slugify(input.businessName!) || "supplier";
-      await tx.supplierProfile.create({
+      const profile = await tx.supplierProfile.create({
         data: {
           userId,
           businessName: input.businessName!,
@@ -89,6 +90,7 @@ export async function completeOnboarding(db: Db, userId: string, raw: Onboarding
           campusId: campus.id,
         },
       });
+      await ensureDefaultDeliveryRates(tx, profile.id, campus.id);
       roles.add("SUPPLIER");
     }
 
@@ -168,13 +170,19 @@ export async function deleteAccount(db: Db, userId: string, opts: { now?: Date }
 
   const balances = await db.ledgerEntry.groupBy({
     by: ["accountId"],
-    where: { account: { userId, type: { in: ["SUPPLIER_BALANCE", "RESELLER_BALANCE", "RUNNER_BALANCE"] } } },
+    where: { account: { userId, type: { in: ["SUPPLIER_BALANCE", "RESELLER_BALANCE"] } } },
     _sum: { amountKobo: true },
   });
-  // Balance accounts are liabilities: credits (negative) mean we owe the user money.
-  const owed = balances.reduce((acc, b) => acc - koboFromDb(b._sum.amountKobo), 0);
-  if (owed > 0) {
-    throw new AppError("balance_not_settled", "Withdraw your remaining balance before deleting your account", 409, { owedKobo: owed });
+  // Checked per account, so a reseller balance can't hide pay-on-delivery debt on a supplier balance.
+  // Balance accounts are liabilities: a credit (negative sum) means we owe the user money.
+  for (const b of balances) {
+    const owedToUser = -koboFromDb(b._sum?.amountKobo);
+    if (owedToUser > 0) {
+      throw new AppError("balance_not_settled", "Withdraw your remaining balance before deleting your account", 409, { owedKobo: owedToUser });
+    }
+    if (owedToUser < 0) {
+      throw new AppError("debt_not_settled", "Settle what you owe from pay-on-delivery orders before deleting your account", 409, { owesKobo: -owedToUser });
+    }
   }
 
   const tombstone = `deleted:${user.id}`;

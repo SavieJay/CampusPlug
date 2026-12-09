@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ShareStoreButton } from "@/components/ShareStoreButton";
 import { Alert, Card, PageTitle, Stat } from "@/components/ui";
 import { env } from "@/lib/env";
-import { formatNaira } from "@/lib/money";
+import { formatBps, formatNaira } from "@/lib/money";
 import { requireArea } from "@/server/auth/current";
 import { resellerOverview } from "@/server/dashboards";
 import { db } from "@/server/db";
@@ -40,9 +40,14 @@ export default async function ResellerPage() {
       </section>
 
       <section aria-labelledby="items-heading" className="space-y-3">
-        <h2 id="items-heading" className="text-lg font-bold">
-          Products in your store ({store.items.length})
-        </h2>
+        <div>
+          <h2 id="items-heading" className="text-lg font-bold">
+            Products in your store ({store.items.length})
+          </h2>
+          <p className="text-sm text-stone-600">
+            You keep your profit on each sale minus CampusPlug&apos;s {formatBps(data.platformFeeBps)} fee. No other charges.
+          </p>
+        </div>
         {store.items.length === 0 ? (
           <Card>
             <p className="text-sm text-stone-600">Your store is empty. Products you pick from the catalogue will show here.</p>
@@ -59,8 +64,8 @@ export default async function ResellerPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{item.title}</p>
                   <p className="text-sm text-stone-600">
-                    Sells at <span className="font-semibold text-stone-900">{formatNaira(item.sellingPriceKobo)}</span> · you earn{" "}
-                    {formatNaira(item.profitKobo)} before fees
+                    Sells at <span className="font-semibold text-stone-900">{formatNaira(item.sellingPriceKobo)}</span> · you keep{" "}
+                    {formatNaira(item.profitKobo)}
                   </p>
                 </div>
               </li>

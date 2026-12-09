@@ -80,7 +80,7 @@ E.164 `+234XXXXXXXXXX`; the national number must be 10 digits starting with 7, 8
 for now.
 
 ### D16. Delivery code and dispute window
-See PLAN.md §4 and open question 1. Code entered at handover = buyer confirmation (completes immediately).
+See PLAN.md §5 and open question 1. Code entered at handover = buyer confirmation (completes immediately).
 Without a code, 48 h to confirm or dispute, then auto-complete.
 
 ### D17. Migration SQL in this repo was generated with Prisma's WASM schema engine
@@ -94,3 +94,56 @@ Proxies append to `X-Forwarded-For`, so its left-most entry is whatever the clie
 We take the entry `TRUSTED_PROXY_HOPS` from the right (default 1: Vercel, Render, Fly or one Nginx). With 0 or
 no header, the per-IP limit is skipped and the per-phone limits still hold. M7's security review adds a global
 hourly SMS budget as a final backstop.
+
+## Owner decisions, 9 Dec 2026 (after the plan review)
+
+### D19. Fees: 2% of the reseller margin; suppliers pay only for boosts
+The owner set the fee structure: 2% from resellers, plus optional paid boosts for suppliers. Implemented as
+`PlatformConfig.platformFeeBps = 200` applied to the order's total reseller margin (rounded half-up once), which
+keeps the brief's "percentage of the reseller's margin" model. The per-order supplier flat fee is removed
+(column dropped). The migration resets the rate from the old 10% default to 2% only if nobody had changed it.
+If "2% from resellers" was meant as 2% of the selling price, that's a one-function change plus a rule for margins
+below 2% of the price (open question 3).
+
+### D20. The supplier arranges delivery and receives the delivery fee
+Owner decision. Every delivery method is the supplier's job: drop-off at a pickup point, delivery to the buyer's
+hostel or department, or supplier-arranged delivery to another campus. So:
+- Suppliers set their own fees in `SupplierDeliveryRate` (per campus and method). No row, or an inactive one,
+  means the method isn't offered there. New suppliers start with pickup point and campus delivery on their home
+  campus at the campus's suggested fees (`Campus.defaultPickupFeeKobo`/`defaultDeliveryFeeKobo`, zone fees).
+- The buyer pays the fee at checkout; the supplier earns `base + delivery` (DB CHECK on `Order`).
+- `CAMPUS_RUNNER` became `CAMPUS_DELIVERY`. Runners stay as campus helpers a supplier can assign to an order
+  (so they can enter the delivery code), but the supplier pays them directly: `RUNNER_BALANCE` and runner
+  payouts are removed.
+- Delivery fees are capped at ₦20,000 to catch typos.
+
+### D21. Pay on delivery
+Owner decision: allowed when the supplier enables it on the product, and the order is ₦10,000 or less or the
+buyer's phone has 3+ completed orders. The supplier collects the cash and keeps base + delivery; on completion
+the margin is debited from the supplier's balance and credited to the reseller (minus 2%) and the platform
+(`POD_SETTLED`). Supplier balances may go negative. Default added on top: pay on delivery stops for a supplier
+whose balance would fall below −₦20,000 counting open pay-on-delivery orders (`podMaxSupplierDebtKobo`), and payouts
+pause while a balance is negative. Without a limit, a supplier could collect cash on many orders and never cover
+the resellers' margins. Rules live in `src/server/money/pay-on-delivery.ts` with tests.
+
+### D22. Boosts
+Suppliers buy a `BoostPlan` (seeded at 1 day ₦200, 3 days ₦500, 7 days ₦1,000; admins change them) for one product.
+While active, the product is shown first in reseller catalogue pages and searches **that it already matches**,
+labelled "Promoted", up to `boostSlotsPerPage` (3) per page, rotated when more qualify. A boost never overrides
+filters, moderation, stock or a paused store. Buyers never see the catalogue, so boosts don't change what
+buyers see on a reseller's storefront. Paid by bank transfer (M4) or from the supplier's balance (M5).
+
+### D23. Payments: OPay dynamic virtual accounts first, Paystack behind the same interface
+The owner suggested OPay's dynamic virtual accounts. Bank transfer is how Nigerian students pay, so a one-time
+account number per order is the primary checkout method. OPay's Cashier API offers per-order virtual accounts,
+cards, USSD and OPay wallet payments, plus transfer-to-bank and name enquiry for payouts. Paystack (Pay with
+Transfer, cards, Transfers API) implements the same interface as the fallback; Flutterwave is dropped from
+scope unless needed. Payouts go out from the provider that collected the money. OPay's merchant pricing isn't
+published, so it has to be agreed with OPay before launch. `PaymentProvider` gains `OPAY`; `Payment` gains
+`purpose` (order or boost) and the virtual account details.
+
+### D24. Schema changes after Milestone 1 are new migrations
+`20261209200000_fees_delivery_boosts` changes the schema for D19–D23 without editing committed migrations, so a
+database that already ran Milestone 1 upgrades in place. Enum values and fee columns are renamed (not dropped and
+re-added) to keep data. In this sandbox the SQL comes from a schema-to-schema diff by Prisma's WASM engine,
+reviewed by hand; on a normal machine use `npx prisma migrate dev`.

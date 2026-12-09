@@ -124,7 +124,7 @@ Everything is in [`.env.example`](.env.example), with comments. The important on
 | `ALLOW_MOCK_PROVIDERS`, `ALLOW_MOCK_OUTBOX` | Let a production build run on mocks (demo/CI only, never on the real site) |
 | `SEED_DEMO_DATA` | Seed demo users and products in production (they're always seeded in development) |
 
-Payments (Paystack/Flutterwave), storage (Cloudinary/S3) and KYC variables arrive with milestones 2, 4 and 6.
+Payments (OPay, Paystack), storage (S3-compatible) and KYC variables arrive with milestones 2, 4 and 6.
 Each provider has a mock, so the app always runs with no real keys.
 
 ## Security and privacy notes (so far)

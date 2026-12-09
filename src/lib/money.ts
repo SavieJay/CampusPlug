@@ -103,3 +103,11 @@ export function koboFromDb(value: bigint | number | string | null | undefined): 
   if (!Number.isSafeInteger(n)) throw new MoneyError(`database amount out of safe range: ${String(value)}`);
   return n;
 }
+
+/** 200 → "2%", 250 → "2.5%", 1234 → "12.34%". */
+export function formatBps(bps: Bps): string {
+  assertBps(bps);
+  const whole = Math.floor(bps / 100);
+  const frac = (bps % 100).toString().padStart(2, "0").replace(/0+$/, "");
+  return `${whole}${frac ? `.${frac}` : ""}%`;
+}

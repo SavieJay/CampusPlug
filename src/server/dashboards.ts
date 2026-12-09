@@ -1,4 +1,4 @@
-import { koboFromDb } from "@/lib/money";
+import { applyBps, koboFromDb } from "@/lib/money";
 import type { DbLike } from "@/server/db";
 import { userBalanceKobo } from "@/server/ledger/balances";
 import { unitSellingPriceKobo } from "@/server/money/pricing";
@@ -80,7 +80,8 @@ export async function resellerOverview(db: DbLike, userId: string) {
   if (!profile) return null;
   const store = profile.storefronts[0] ?? null;
 
-  const [pending, available, paidOut, ordersCount] = await Promise.all([
+  const [config, pending, available, paidOut, ordersCount] = await Promise.all([
+    db.platformConfig.findUniqueOrThrow({ where: { id: 1 }, select: { platformFeeBps: true } }),
     db.order.aggregate({ where: { resellerId: profile.id, status: { in: [...IN_ESCROW] } }, _sum: { resellerEarningsKobo: true } }),
     userBalanceKobo(db, userId, "RESELLER_BALANCE"),
     db.payout.aggregate({ where: { userId, source: "RESELLER", status: "PAID" }, _sum: { amountKobo: true } }),
@@ -89,12 +90,23 @@ export async function resellerOverview(db: DbLike, userId: string) {
 
   return {
     profile,
+    platformFeeBps: config.platformFeeBps,
     store: store && {
       ...store,
       items: store.items.map((i) => {
         const margin = { type: i.marginType, value: i.marginValue };
         const price = unitSellingPriceKobo(i.product.basePriceKobo, margin);
-        return { id: i.id, code: i.code, title: i.product.title, imageUrl: i.product.images[0]?.url ?? null, sellingPriceKobo: price, profitKobo: price - i.product.basePriceKobo, available: i.product.status === "ACTIVE" };
+        const marginKobo = price - i.product.basePriceKobo;
+        return {
+          id: i.id,
+          code: i.code,
+          title: i.product.title,
+          imageUrl: i.product.images[0]?.url ?? null,
+          sellingPriceKobo: price,
+          /** What the reseller keeps per unit after the platform's cut of the margin. */
+          profitKobo: marginKobo - applyBps(marginKobo, config.platformFeeBps),
+          available: i.product.status === "ACTIVE",
+        };
       }),
     },
     pendingKobo: koboFromDb(pending._sum.resellerEarningsKobo),

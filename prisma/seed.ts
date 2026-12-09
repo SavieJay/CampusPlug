@@ -7,10 +7,16 @@
 import "dotenv/config";
 import { PRIVACY_NOTICE_VERSION } from "../src/lib/legal";
 import { createDbClient, type Db } from "../src/server/db";
-import { CAMPUSES, CATEGORIES, DEMO_PRODUCTS, DEMO_STORE_ITEMS, DEMO_USERS, ZONES } from "./seed-data";
+import { ensureDefaultDeliveryRates } from "../src/server/catalogue/delivery-rates";
+import { BOOST_PLANS, CAMPUSES, CATEGORIES, DEMO_PRODUCTS, DEMO_STORE_ITEMS, DEMO_USERS, ZONES } from "./seed-data";
 
 export async function seedReference(db: Db) {
   await db.platformConfig.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
+
+  for (const [i, plan] of BOOST_PLANS.entries()) {
+    const existing = await db.boostPlan.findFirst({ where: { name: plan.name }, select: { id: true } });
+    if (!existing) await db.boostPlan.create({ data: { ...plan, sortOrder: i } });
+  }
 
   for (const [i, c] of CATEGORIES.entries()) {
     await db.category.upsert({
@@ -83,8 +89,17 @@ export async function seedDemo(db: Db) {
         kycStatus: "VERIFIED",
       },
     });
+    await ensureDefaultDeliveryRates(db, profile.id, unilag.id);
     suppliers[key] = profile.id;
   }
+
+  // Gadget Plug also ships to LASU with a dispatch rider.
+  const lasu = await db.campus.findUniqueOrThrow({ where: { slug: "lasu" } });
+  await db.supplierDeliveryRate.upsert({
+    where: { supplierId_campusId_method: { supplierId: suppliers.supplierTunde, campusId: lasu.id, method: "SUPPLIER_ARRANGED" } },
+    update: {},
+    create: { supplierId: suppliers.supplierTunde, campusId: lasu.id, method: "SUPPLIER_ARRANGED", feeKobo: 150_000, note: "Dispatch rider, same or next day" },
+  });
 
   const categories = new Map((await db.category.findMany()).map((c) => [c.slug, c.id]));
   const products = new Map<string, string>();
@@ -106,6 +121,7 @@ export async function seedDemo(db: Db) {
         basePriceKobo: p.basePriceKobo,
         marginMinKobo: p.marginMinKobo,
         marginMaxKobo: p.marginMaxKobo,
+        allowPayOnDelivery: p.allowPayOnDelivery ?? false,
         status: "ACTIVE",
         images: { create: [{ storageKey: `seed/${p.slug}.webp`, url: `/seed/${p.slug}.webp`, width: 600, height: 600, bytes: 0, alt: p.title }] },
         variants: {
