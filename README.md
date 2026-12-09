@@ -14,14 +14,24 @@ It's a mobile-first installable web app (PWA), built for 360px screens and 3G co
 | Milestone | State |
 |---|---|
 | 1. Foundation: schema, seed, phone-OTP auth, roles, PWA shell | ✅ done |
-| 2. Supplier side | next |
-| 3. Reseller side · 4. Checkout & payments · 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
+| 2. Supplier side: products, photos, variants, stock, margin limits, delivery fees | ✅ done |
+| 3. Reseller side | next |
+| 4. Checkout & payments · 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
 
-What works today: sign-up and sign-in with a phone OTP (mock SMS); onboarding as a supplier and/or
-reseller with NDPA consent; role dashboards (skeletons for later milestones); a public reseller storefront at
-`/s/<slug>` with a WhatsApp share button; English/Pidgin switch; account deletion; the privacy notice and
-prohibited-items pages; install as an app; an offline page. The full data model for all milestones is in place,
-including the double-entry ledger and its database guards.
+What works today:
+
+- **Everyone:** sign-up and sign-in with a phone OTP (mock SMS); onboarding with NDPA consent; English/Pidgin
+  switch; account deletion; privacy notice and prohibited-items pages; install as an app; offline page.
+- **Suppliers:** add products from a phone with up to 6 photos (shrunk to WebP on the phone, re-checked and
+  re-encoded on the server, location data stripped); options with their own stock and price; reseller profit
+  limits; a pay-on-delivery switch per product; drafts, publish, pause, delete; listings that look prohibited go
+  to review instead of going live. Suppliers set their own delivery fees per campus (pickup point, hostel
+  delivery, other campuses).
+- **Resellers:** a public storefront at `/s/<slug>` with a WhatsApp share button, showing take-home profit after
+  CampusPlug's 2% fee.
+
+Fees: CampusPlug takes 2% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
+supplier arranges delivery and receives the delivery fee. See [`docs/PLAN.md`](docs/PLAN.md) §3.
 
 ## Stack
 
@@ -75,8 +85,8 @@ Any other Nigerian number creates a new account and goes through onboarding. To 
 ## Tests
 
 ```bash
-npm run test:unit      # pure logic: money, pricing, phone numbers, OTP providers, RBAC, security helpers
-npm run test:int       # against a real Postgres: OTP flow, sessions, account deletion, seed, ledger/DB guards
+npm run test:unit      # pure logic: money, fee split, pay on delivery, product input, image processing, moderation
+npm run test:int       # against a real Postgres: OTP, sessions, products and ownership, photos, delivery rates, DB guards
 npm test               # both
 
 npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers
@@ -85,7 +95,9 @@ npm run build && npm run test:e2e    # Playwright at 360px against a production 
 - Integration tests **drop and recreate** the database in `TEST_DATABASE_URL` on every run, applying every
   migration's SQL in order (so the real triggers and CHECK constraints are tested). Its name must contain `test`.
 - E2E tests need the dev database migrated and seeded. Run `npx playwright install chromium` once, or set
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an installed Chrome.
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an installed Chrome. They sign up many accounts from one machine,
+  so the test server runs with the per-IP OTP limit off (`TRUSTED_PROXY_HOPS=0`).
+- Signing in repeatedly from one machine in normal use is limited to 20 codes an hour (per-IP OTP limit).
 - `npm run typecheck` and `npm run lint` must be clean. CI (`.github/workflows/ci.yml`) runs everything,
   E2E included, on every push and pull request.
 
@@ -102,8 +114,11 @@ src/
   lib/                   shared, framework-free helpers: money, phone, i18n, env, crypto, slugs
   server/                server-only domain code
     auth/                OTP, sessions, RBAC guards, account lifecycle
-    money/, ledger/      pricing and balances (grows in M3–M5)
+      catalogue/           products, variants, photos, delivery rates
+    images/              upload size limit, type sniffing, resizing to WebP
+    money/, ledger/      fee split, pay-on-delivery rules, balances (grows in M3–M5)
     providers/sms/       SMS interface + mock, Termii (SMS and WhatsApp), Africa's Talking
+    providers/storage/   local disk (served from /media) and S3-compatible storage
   generated/prisma/      Prisma client (generated, git-ignored)
 public/sw.js             hand-written service worker
 tests/                   unit/, integration/, e2e/, support/
@@ -121,10 +136,11 @@ Everything is in [`.env.example`](.env.example), with comments. The important on
 | `SMS_PROVIDER` | `mock` · `termii` · `africastalking` |
 | `WHATSAPP_OTP_ENABLED` | Shows "Send via WhatsApp" at sign-in (Termii's WhatsApp OTP channel) |
 | `TRUSTED_PROXY_HOPS` | Proxies in front of the app, for the per-IP OTP limit (1 on Vercel/Render/Fly/Nginx) |
+| `STORAGE_PROVIDER`, `UPLOAD_DIR`, `S3_*` | Where product photos are kept: local disk or an S3-compatible bucket (R2, Spaces, S3) |
 | `ALLOW_MOCK_PROVIDERS`, `ALLOW_MOCK_OUTBOX` | Let a production build run on mocks (demo/CI only, never on the real site) |
 | `SEED_DEMO_DATA` | Seed demo users and products in production (they're always seeded in development) |
 
-Payments (OPay, Paystack), storage (S3-compatible) and KYC variables arrive with milestones 2, 4 and 6.
+Payment (OPay, Paystack) and KYC variables arrive with milestones 4 and 6.
 Each provider has a mock, so the app always runs with no real keys.
 
 ## Security and privacy notes (so far)
@@ -145,6 +161,7 @@ Each provider has a mock, so the app always runs with no real keys.
 ## Deploying (preview)
 
 Full deployment notes come in Milestone 7. In short: any Node 22 host (Vercel, Render, Fly, a VPS) plus
-managed Postgres. Run `npm run db:deploy` on release, then `npm run db:seed` once (reference data only, unless
+managed Postgres. On a serverless host use `STORAGE_PROVIDER=s3`, since local files don't persist there.
+Run `npm run db:deploy` on release, then `npm run db:seed` once (reference data only, unless
 `SEED_DEMO_DATA=true`). Set a real `SMS_PROVIDER` with its keys; production refuses to start on mock SMS
 unless `ALLOW_MOCK_PROVIDERS=true`.

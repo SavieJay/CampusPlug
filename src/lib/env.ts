@@ -25,6 +25,17 @@ const schema = z
     AT_SENDER_ID: z.string().optional(),
     AT_SANDBOX: bool,
 
+    /** Where product photos are stored: local disk (dev, single server) or S3-compatible storage. */
+    STORAGE_PROVIDER: z.enum(["local", "s3"]).default("local"),
+    UPLOAD_DIR: z.string().default("./uploads"),
+    S3_ENDPOINT: z.string().url().optional(),
+    S3_BUCKET: z.string().optional(),
+    S3_REGION: z.string().default("auto"),
+    S3_ACCESS_KEY_ID: z.string().optional(),
+    S3_SECRET_ACCESS_KEY: z.string().optional(),
+    /** Public base URL for stored objects, e.g. https://media.campusplug.ng (an R2 custom domain or CDN). */
+    S3_PUBLIC_BASE_URL: z.string().url().optional(),
+
     /** Lets a production build expose the mock SMS outbox. For CI/E2E only; never set on a real deployment. */
     ALLOW_MOCK_OUTBOX: bool,
     /** Required to run production with mock providers (e.g. a demo deployment). */
@@ -39,6 +50,15 @@ const schema = z
     }
     if (env.WHATSAPP_OTP_ENABLED && env.SMS_PROVIDER === "africastalking") {
       ctx.addIssue({ code: "custom", message: "WhatsApp OTP needs SMS_PROVIDER=termii (or mock)" });
+    }
+    if (
+      env.STORAGE_PROVIDER === "s3" &&
+      (!env.S3_ENDPOINT || !env.S3_BUCKET || !env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY || !env.S3_PUBLIC_BASE_URL)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "STORAGE_PROVIDER=s3 needs S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_PUBLIC_BASE_URL",
+      });
     }
     if (env.NODE_ENV === "production" && env.SMS_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
       ctx.addIssue({ code: "custom", message: "SMS_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true" });

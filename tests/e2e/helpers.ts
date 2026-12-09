@@ -41,3 +41,40 @@ export async function expectNoHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "page should not scroll horizontally").toBeLessThanOrEqual(0);
 }
+
+/** Signs up a brand-new supplier through onboarding and lands on the supplier dashboard. */
+export async function signUpSupplier(page: Page, businessName: string, campusLabel = "UNILAG · University of Lagos") {
+  await signIn(page, randomLocalPhone());
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await page.getByLabel("Your name").fill("E2E Supplier");
+  await page.getByLabel("Your campus").selectOption({ label: campusLabel });
+  await page.getByLabel(/I have stock to sell/i).check();
+  await page.getByLabel("Business name").fill(businessName);
+  await page.getByLabel(/I have read the privacy notice/i).check();
+  await page.getByRole("button", { name: /finish setup/i }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto("/supplier");
+  await expect(page.getByRole("heading", { name: businessName })).toBeVisible();
+}
+
+/**
+ * A phone-camera-sized JPEG (3000×2250, a few MB): big enough that it must be compressed on the
+ * device before upload. Built with sharp so no binary fixture is committed.
+ */
+export async function cameraPhoto(): Promise<{ name: string; mimeType: string; buffer: Buffer }> {
+  const sharp = (await import("sharp")).default;
+  const width = 3000;
+  const height = 2250;
+  const raw = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      const n = ((x * 7919 + y * 104729) % 97) - 48; // texture so the photo doesn't compress to nothing
+      raw[i] = Math.max(0, Math.min(255, 200 - (y * 120) / height + n));
+      raw[i + 1] = Math.max(0, Math.min(255, 120 + (x * 80) / width + n));
+      raw[i + 2] = Math.max(0, Math.min(255, 60 + n));
+    }
+  }
+  const buffer = await sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
+  return { name: "IMG_20261209_101500.jpg", mimeType: "image/jpeg", buffer };
+}

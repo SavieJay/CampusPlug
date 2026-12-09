@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import { notFound } from "next/navigation";
+import { ProductPhoto } from "@/components/ProductPhoto";
 import { Alert, Card } from "@/components/ui";
 import { formatNaira } from "@/lib/money";
 import { publicStorefront } from "@/server/dashboards";
@@ -38,19 +38,7 @@ export default async function StorefrontPage({ params }: PageProps<"/s/[slug]">)
           {store.items.map((item, i) => (
             <li key={item.code}>
               <Card className="overflow-hidden p-0">
-                {item.image ? (
-                  <Image
-                    src={item.image.url}
-                    alt={item.image.alt ?? item.title}
-                    width={300}
-                    height={300}
-                    sizes="(max-width: 640px) 50vw, 240px"
-                    priority={i < 2}
-                    className="aspect-square w-full object-cover"
-                  />
-                ) : (
-                  <div className="aspect-square bg-stone-200" />
-                )}
+                <ProductPhoto src={item.image?.url} alt={item.image?.alt ?? item.title} size={360} priority={i < 2} className="aspect-square h-auto w-full rounded-none" />
                 <div className="p-3">
                   <p className="line-clamp-2 text-sm font-medium">{item.title}</p>
                   <p className="mt-1 font-bold text-brand-800">{formatNaira(item.priceKobo)}</p>

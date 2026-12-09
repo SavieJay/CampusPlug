@@ -35,7 +35,7 @@ the OTP service is needed regardless. Database sessions (random 256-bit token in
 the DB) can be revoked instantly, which account deletion, suspension and "log out everywhere" need.
 
 ### D6. OTP rules
-6 digits from `crypto.randomInt`, stored as HMAC-SHA256 keyed with `OTP_SECRET`, valid 10 minutes, 5 wrong
+6 digits from `crypto.randomInt`, stored as HMAC-SHA256 keyed with `AUTH_SECRET`, valid 10 minutes, 5 wrong
 attempts per code, 60 s resend cooldown, at most 5 codes per phone per hour and 20 per IP per hour (IP stored
 only as a salted hash). Verification uses a constant-time compare. Responses do not reveal whether a phone
 number has an account.
@@ -92,8 +92,9 @@ The build sandbox could not download Prisma's native engine, so the initial migr
 The per-IP OTP limit exists to stop SMS pumping (someone triggering thousands of paid SMS to many numbers).
 Proxies append to `X-Forwarded-For`, so its left-most entry is whatever the client sent and is trivially forged.
 We take the entry `TRUSTED_PROXY_HOPS` from the right (default 1: Vercel, Render, Fly or one Nginx). With 0 or
-no header, the per-IP limit is skipped and the per-phone limits still hold. M7's security review adds a global
-hourly SMS budget as a final backstop.
+no header, the per-IP limit is skipped and the per-phone limits still hold. `next start` itself only fills the
+header with the socket address when it's missing (it never appends), so with no proxy the single entry is the
+real client. M7's security review adds a global hourly SMS budget as a final backstop.
 
 ## Owner decisions, 9 Dec 2026 (after the plan review)
 
@@ -147,3 +148,48 @@ published, so it has to be agreed with OPay before launch. `PaymentProvider` gai
 database that already ran Milestone 1 upgrades in place. Enum values and fee columns are renamed (not dropped and
 re-added) to keep data. In this sandbox the SQL comes from a schema-to-schema diff by Prisma's WASM engine,
 reviewed by hand; on a normal machine use `npx prisma migrate dev`.
+
+## Milestone 2: Supplier side
+
+### D25. Photo storage: local disk or any S3-compatible bucket (not Cloudinary)
+The server already resizes and re-encodes every photo with sharp, so Cloudinary's on-the-fly transformations
+would go unused. An S3-compatible provider covers Cloudflare R2 (no egress fees, good for image-heavy
+pages), DigitalOcean Spaces and AWS S3 with one implementation. It signs requests with `aws4fetch` (a few KB)
+instead of the AWS SDK. Local storage writes under `UPLOAD_DIR` and is served by `/media/<key>`; it suits
+development and single-server deployments, not serverless hosts.
+
+### D26. Photo pipeline: shrink on the phone, re-check and re-encode on the server
+- **Phone:** the browser decodes the photo (applying its rotation) and re-encodes it as WebP (JPEG on browsers
+  that can't encode WebP), longest side 1280px, stepping quality and size down until it's ≤200 KB. A 4 MB camera
+  photo costs ~150 KB of data.
+- **Server:** never trusts the upload. Reads at most 2 MB (streamed, so a lying `Content-Length` can't make
+  it buffer more), detects the real type from the first bytes (JPEG/PNG/WebP only; HEIC and SVG refused with
+  a clear message), decodes with a pixel limit, applies EXIF rotation, then writes a main WebP (≤1080px,
+  ≤200 KB) and a thumbnail (≤360px). All metadata is dropped, including GPS location, which phones embed by
+  default and which would reveal where a supplier lives.
+- Keys are random and never reused, so photos are cached as immutable for a year. Lists and grids load the
+  thumbnail; pages render our pre-sized files directly instead of through the Next.js image optimizer (which
+  would need every S3 host configured and re-encode work we've already done).
+- Up to 6 photos per product; the first is the cover. A listed product can't lose its last photo.
+
+### D27. Product lifecycle and moderation
+`DRAFT → ACTIVE ⇄ PAUSED`, `REMOVED` at any time (a soft delete, kept for order history; boosts are cancelled).
+Publishing needs a photo and an available option. Listings are screened against a short, specific list of
+prohibited terms (drugs, weapons, counterfeit, exam leaks). A match sends the listing to `PENDING_REVIEW` for an
+admin (M6) instead of blocking the supplier, and logs the match. The list avoids common false positives (glue
+guns, Expo markers, Arizona iced tea). Editing a live listing re-runs the screen.
+
+### D28. Options (variants)
+Every product has at least one option; a product without sizes or colours has a single "Default". Options have
+their own stock and an optional price override. An option that has been ordered can't be deleted, only hidden,
+because order items reference it.
+
+### D29. Forms and Next.js 16 route preservation
+With Cache Components on, Next.js keeps recently visited pages mounted (hidden) for instant back navigation.
+"Add a product" therefore clears its fields and photos after saving, so the next visit starts empty. The edit form
+is keyed on the product's `updatedAt` so it reloads fresh data after a save. End-to-end tests use role-based
+selectors, which skip hidden pages.
+
+### D30. Product APIs check ownership in the query
+Every product, photo and status operation loads the product with `supplierId` from the session in the `WHERE`
+clause. Another supplier's product id returns 404, never 403, so ids can't be probed.

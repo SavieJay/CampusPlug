@@ -1,6 +1,7 @@
 import { applyBps, koboFromDb } from "@/lib/money";
 import type { DbLike } from "@/server/db";
 import { userBalanceKobo } from "@/server/ledger/balances";
+import { listSupplierProducts } from "@/server/catalogue/products";
 import { unitSellingPriceKobo } from "@/server/money/pricing";
 
 /** Orders a supplier still has to act on. */
@@ -16,25 +17,18 @@ export async function supplierOverview(db: DbLike, userId: string) {
   });
   if (!profile) return null;
 
-  const [ordersToFulfil, lowStock, available, pendingPayouts, products] = await Promise.all([
+  const [ordersToFulfil, lowStock, available, pendingPayouts, products, deliveryRates] = await Promise.all([
     db.order.count({ where: { supplierId: profile.id, status: { in: [...SUPPLIER_TODO] } } }),
     db.productVariant.count({
       where: { isActive: true, stock: { lte: LOW_STOCK_THRESHOLD }, product: { supplierId: profile.id, status: "ACTIVE" } },
     }),
     userBalanceKobo(db, userId, "SUPPLIER_BALANCE"),
     db.payout.aggregate({ where: { userId, source: "SUPPLIER", status: { in: ["REQUESTED", "PROCESSING"] } }, _sum: { amountKobo: true } }),
-    db.product.findMany({
-      where: { supplierId: profile.id, status: { not: "REMOVED" } },
-      orderBy: { updatedAt: "desc" },
-      take: 20,
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        basePriceKobo: true,
-        images: { orderBy: { position: "asc" }, take: 1, select: { url: true, alt: true } },
-        variants: { where: { isActive: true }, select: { stock: true } },
-      },
+    listSupplierProducts(db, profile.id),
+    db.supplierDeliveryRate.findMany({
+      where: { supplierId: profile.id, isActive: true },
+      orderBy: { feeKobo: "asc" },
+      select: { method: true, feeKobo: true, campus: { select: { shortName: true } } },
     }),
   ]);
 
@@ -44,7 +38,8 @@ export async function supplierOverview(db: DbLike, userId: string) {
     lowStock,
     availableKobo: available,
     pendingPayoutsKobo: koboFromDb(pendingPayouts._sum.amountKobo),
-    products: products.map((p) => ({ ...p, totalStock: p.variants.reduce((n, v) => n + v.stock, 0) })),
+    products,
+    deliveryRates,
   };
 }
 
@@ -70,7 +65,7 @@ export async function resellerOverview(db: DbLike, userId: string) {
               code: true,
               marginType: true,
               marginValue: true,
-              product: { select: { title: true, basePriceKobo: true, status: true, images: { take: 1, orderBy: { position: "asc" }, select: { url: true } } } },
+              product: { select: { title: true, basePriceKobo: true, status: true, images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true } } } },
             },
           },
         },
@@ -101,7 +96,7 @@ export async function resellerOverview(db: DbLike, userId: string) {
           id: i.id,
           code: i.code,
           title: i.product.title,
-          imageUrl: i.product.images[0]?.url ?? null,
+          imageUrl: i.product.images[0] ? (i.product.images[0].thumbUrl ?? i.product.images[0].url) : null,
           sellingPriceKobo: price,
           /** What the reseller keeps per unit after the platform's cut of the margin. */
           profitKobo: marginKobo - applyBps(marginKobo, config.platformFeeBps),
@@ -149,7 +144,7 @@ export async function publicStorefront(db: DbLike, slug: string) {
           code: true,
           marginType: true,
           marginValue: true,
-          product: { select: { title: true, basePriceKobo: true, images: { take: 1, orderBy: { position: "asc" }, select: { url: true, alt: true } } } },
+          product: { select: { title: true, basePriceKobo: true, images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true, alt: true } } } },
         },
       },
     },
@@ -165,7 +160,7 @@ export async function publicStorefront(db: DbLike, slug: string) {
     items: store.items.map((i) => ({
       code: i.code,
       title: i.product.title,
-      image: i.product.images[0] ?? null,
+      image: i.product.images[0] ? { url: i.product.images[0].thumbUrl ?? i.product.images[0].url, alt: i.product.images[0].alt } : null,
       priceKobo: unitSellingPriceKobo(i.product.basePriceKobo, { type: i.marginType, value: i.marginValue }),
     })),
   };

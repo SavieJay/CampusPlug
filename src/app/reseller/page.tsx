@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
+import { ProductPhoto } from "@/components/ProductPhoto";
 import { ShareStoreButton } from "@/components/ShareStoreButton";
 import { Alert, Card, PageTitle, Stat } from "@/components/ui";
 import { env } from "@/lib/env";
@@ -56,11 +56,7 @@ export default async function ResellerPage() {
           <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200">
             {store.items.map((item) => (
               <li key={item.id} className="flex items-center gap-3 p-3">
-                {item.imageUrl ? (
-                  <Image src={item.imageUrl} alt="" width={56} height={56} className="size-14 shrink-0 rounded-lg object-cover" />
-                ) : (
-                  <div className="size-14 shrink-0 rounded-lg bg-stone-200" />
-                )}
+                <ProductPhoto src={item.imageUrl} alt="" size={56} className="size-14" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{item.title}</p>
                   <p className="text-sm text-stone-600">

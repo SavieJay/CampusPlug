@@ -111,3 +111,12 @@ export function formatBps(bps: Bps): string {
   const frac = (bps % 100).toString().padStart(2, "0").replace(/0+$/, "");
   return `${whole}${frac ? `.${frac}` : ""}%`;
 }
+
+/** Kobo → what a user would type in a naira field: 150000 → "1500", 150050 → "1500.50", null → "". */
+export function koboToNairaInput(kobo: Kobo | null | undefined): string {
+  if (kobo === null || kobo === undefined) return "";
+  assertNonNegativeKobo(kobo);
+  const naira = Math.floor(kobo / KOBO_PER_NAIRA);
+  const k = kobo % KOBO_PER_NAIRA;
+  return k === 0 ? String(naira) : `${naira}.${k.toString().padStart(2, "0")}`;
+}

@@ -40,6 +40,9 @@ export default defineConfig({
     timeout: 60_000,
     env: {
       SMS_PROVIDER: "mock",
+      // Every test signs up fresh numbers from this one machine, which would hit the 20-codes-per-IP
+      // hourly limit. That limit has its own unit and integration tests.
+      TRUSTED_PROXY_HOPS: "0",
       ALLOW_MOCK_PROVIDERS: "true",
       ALLOW_MOCK_OUTBOX: "true",
       APP_URL: baseURL,

@@ -1,0 +1,33 @@
+import { cx } from "./ui";
+
+/**
+ * Product photos are already resized WebP files (a ≤360px thumbnail for lists, ≤1080px main image),
+ * so they're served as-is instead of through the Next.js image optimizer.
+ */
+export function ProductPhoto({
+  src,
+  alt,
+  size,
+  priority,
+  className,
+}: {
+  src: string | null | undefined;
+  alt: string;
+  size: number;
+  priority?: boolean;
+  className?: string;
+}) {
+  if (!src) return <div aria-hidden className={cx("shrink-0 rounded-lg bg-stone-200", className)} style={{ width: size, height: size }} />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- pre-sized WebP from our own pipeline
+    <img
+      src={src}
+      alt={alt}
+      width={size}
+      height={size}
+      loading={priority ? "eager" : "lazy"}
+      decoding="async"
+      className={cx("shrink-0 rounded-lg bg-stone-100 object-cover", className)}
+    />
+  );
+}

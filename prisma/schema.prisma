@@ -547,16 +547,19 @@ model Product {
   @@index([status, campusId, categoryId])
 }
 
+/// Stored as WebP: a main image (≤1080px, ≤200 KB) and a thumbnail (≤360px) for lists and grids.
 model ProductImage {
-  id         String  @id @default(cuid())
-  productId  String
-  storageKey String
-  url        String
-  width      Int
-  height     Int
-  bytes      Int
-  position   Int     @default(0)
-  alt        String?
+  id              String  @id @default(cuid())
+  productId       String
+  storageKey      String
+  url             String
+  thumbStorageKey String?
+  thumbUrl        String?
+  width           Int
+  height          Int
+  bytes           Int
+  position        Int     @default(0)
+  alt             String?
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
