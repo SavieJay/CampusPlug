@@ -87,3 +87,10 @@ Without a code, 48 h to confirm or dispute, then auto-complete.
 The build sandbox could not download Prisma's native engine, so the initial migration was produced by
 `@prisma/schema-engine-wasm` at the exact engine commit used by prisma 7.10.1 (same output as
 `prisma migrate dev`). On a normal machine use the usual `npx prisma migrate dev`.
+
+### D18. Client IP comes from the right-hand end of X-Forwarded-For
+The per-IP OTP limit exists to stop SMS pumping (someone triggering thousands of paid SMS to many numbers).
+Proxies append to `X-Forwarded-For`, so its left-most entry is whatever the client sent and is trivially forged.
+We take the entry `TRUSTED_PROXY_HOPS` from the right (default 1: Vercel, Render, Fly or one Nginx). With 0 or
+no header, the per-IP limit is skipped and the per-phone limits still hold. M7's security review adds a global
+hourly SMS budget as a final backstop.

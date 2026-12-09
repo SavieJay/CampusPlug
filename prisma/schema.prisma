@@ -959,6 +959,5 @@ model PlatformConfig {
   podMaxOrderKobo       Int      @default(1000000)
   /// Completed orders a buyer phone needs before pay-on-delivery unlocks above the low-value limit.
   podTrustedMinOrders   Int      @default(3)
-  privacyNoticeVersion  String   @default("2026-12-01")
   updatedAt             DateTime @updatedAt
 }

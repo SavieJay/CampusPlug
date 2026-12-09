@@ -1,0 +1,59 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { seed } from "../../prisma/seed";
+import { CAMPUSES, DEMO_PRODUCTS } from "../../prisma/seed-data";
+import { createDbClient } from "@/server/db";
+import { publicStorefront, resellerOverview } from "@/server/dashboards";
+
+const db = createDbClient();
+afterAll(() => db.$disconnect());
+
+describe("seed", () => {
+  it("is idempotent and seeds the expected reference + demo data", async () => {
+    await seed(db, { demo: true });
+    const counts = async () => ({
+      campuses: await db.campus.count(),
+      hostels: await db.hostel.count(),
+      pickupPoints: await db.pickupPoint.count(),
+      demoProducts: await db.product.count({ where: { slug: { in: DEMO_PRODUCTS.map((p) => p.slug) } } }),
+      variants: await db.productVariant.count({ where: { product: { slug: { in: DEMO_PRODUCTS.map((p) => p.slug) } } } }),
+    });
+    const first = await counts();
+    await seed(db, { demo: true });
+    expect(await counts()).toEqual(first);
+
+    expect(first.campuses).toBeGreaterThanOrEqual(CAMPUSES.length);
+    expect(first.demoProducts).toBe(DEMO_PRODUCTS.length);
+    for (const slug of ["unilag", "ui", "oau", "unn", "abu", "uniben", "lasu", "covenant", "buk"]) {
+      const campus = await db.campus.findUnique({ where: { slug }, include: { _count: { select: { hostels: true, pickupPoints: true, zones: true } } } });
+      expect(campus, slug).not.toBeNull();
+      expect(campus!._count.hostels, slug).toBeGreaterThan(0);
+      expect(campus!._count.pickupPoints, slug).toBeGreaterThan(0);
+      expect(campus!._count.zones, slug).toBe(2);
+    }
+  });
+
+  it("every demo product has at least one variant and an image", async () => {
+    const products = await db.product.findMany({
+      where: { slug: { in: DEMO_PRODUCTS.map((p) => p.slug) } },
+      include: { _count: { select: { variants: true, images: true } } },
+    });
+    for (const p of products) {
+      expect(p._count.variants, p.slug).toBeGreaterThanOrEqual(1);
+      expect(p._count.images, p.slug).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("the demo storefront shows selling prices only", async () => {
+    const store = await publicStorefront(db, "ada-snacks");
+    expect(store?.items.length).toBe(5);
+    const noodles = store!.items.find((i) => i.code === "NDL4KC")!;
+    expect(noodles.priceKobo).toBe(1_150_000 + 50_000); // base ₦11,500 + fixed ₦500 margin
+    const malt = store!.items.find((i) => i.code === "MALT5H")!;
+    expect(malt.priceKobo).toBe(420_000 + 42_000); // base ₦4,200 + 10%
+    expect(JSON.stringify(store)).not.toMatch(/basePrice|margin/i);
+
+    const reseller = await db.user.findUniqueOrThrow({ where: { phone: "+2348000000005" } });
+    const overview = await resellerOverview(db, reseller.id);
+    expect(overview?.store?.items.find((i) => i.code === "NDL4KC")?.profitKobo).toBe(50_000);
+  });
+});

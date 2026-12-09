@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: campusplug
+          POSTGRES_PASSWORD: campusplug
+          POSTGRES_DB: campusplug
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U campusplug" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://campusplug:campusplug@localhost:5432/campusplug
+      TEST_DATABASE_URL: postgresql://campusplug:campusplug@localhost:5432/campusplug_test
+      AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+      APP_URL: http://localhost:3100
+      SMS_PROVIDER: mock
+      ALLOW_MOCK_PROVIDERS: "true"
+      ALLOW_MOCK_OUTBOX: "true"
+      SEED_DEMO_DATA: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Create test database
+        run: PGPASSWORD=campusplug psql -h localhost -U campusplug -c "CREATE DATABASE campusplug_test"
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:unit
+      - run: npm run test:int
+      - name: Migrate and seed
+        run: npm run db:deploy && npm run db:seed
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report

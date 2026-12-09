@@ -644,7 +644,6 @@ CREATE TABLE "PlatformConfig" (
     "podEnabled" BOOLEAN NOT NULL DEFAULT true,
     "podMaxOrderKobo" INTEGER NOT NULL DEFAULT 1000000,
     "podTrustedMinOrders" INTEGER NOT NULL DEFAULT 3,
-    "privacyNoticeVersion" TEXT NOT NULL DEFAULT '2026-12-01',
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "PlatformConfig_pkey" PRIMARY KEY ("id")
