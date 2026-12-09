@@ -1,0 +1,89 @@
+# Decision log
+
+Defaults picked without asking, and why. Newest at the bottom of each milestone. Change any of them by
+editing this file in the same PR as the code.
+
+## Milestone 0–1: Foundation
+
+### D1. Next.js 16.5 with Cache Components on
+`create-next-app` now enables `cacheComponents` and `partialPrefetching`, and the Next.js docs say both become
+mandatory in the next major. Building with them from day one avoids a migration later. Consequence: anything
+that reads cookies or queries the DB at request time sits behind a `<Suspense>` boundary (we use `loading.tsx`
+skeletons, which the brief wants anyway), and public catalogue data will use `"use cache"` with tags.
+
+### D2. Prisma pinned to 7.10.1
+npm's `latest` tag for Prisma currently points at an 8.0 release candidate. We pin the last stable 7.x and the
+matching `@prisma/adapter-pg`. Prisma 7 needs a driver adapter and a `prisma.config.ts`; both are in place.
+
+### D3. Money is `integer` kobo in Postgres and `number` in TypeScript
+Postgres `integer` holds up to ₦21,474,836.47 per amount. Single prices, order totals and ledger entries are far
+below that (orders are capped by `PlatformConfig.maxOrderKobo`, default ₦500,000). Balances and GMV are computed
+with `SUM()`, which Postgres returns as `bigint`, and converted with a safe-integer check. This keeps the code
+simple (no `bigint` plumbing through React) while staying exact. If single amounts ever need to exceed the cap,
+the columns can be migrated to `bigint`. All arithmetic goes through `src/lib/money.ts`, which rejects
+non-integers.
+
+### D4. Ledger integrity is enforced by the database, not only by code
+Signed entries (debit +, credit −). A deferred constraint trigger rejects any ledger transaction with fewer than
+2 entries or a non-zero sum at COMMIT; triggers reject UPDATE/DELETE/TRUNCATE on ledger tables and UPDATE/DELETE
+on `OrderEvent`. CHECK constraints enforce the order arithmetic (`total = base + margin + delivery`, etc.).
+Corrections are new reversing transactions, never edits.
+
+### D5. Custom phone-OTP auth with database sessions (not Auth.js)
+Auth.js has no first-class phone-OTP provider, and buyers need OTP at checkout without creating an account, so
+the OTP service is needed regardless. Database sessions (random 256-bit token in an httpOnly cookie, SHA-256 in
+the DB) can be revoked instantly, which account deletion, suspension and "log out everywhere" need.
+
+### D6. OTP rules
+6 digits from `crypto.randomInt`, stored as HMAC-SHA256 keyed with `OTP_SECRET`, valid 10 minutes, 5 wrong
+attempts per code, 60 s resend cooldown, at most 5 codes per phone per hour and 20 per IP per hour (IP stored
+only as a salted hash). Verification uses a constant-time compare. Responses do not reveal whether a phone
+number has an account.
+
+### D7. Roles as an enum array on `User`; buyer is implicit
+`SUPPLIER`, `RESELLER`, `RUNNER`, `ADMIN`. Anyone can buy, so there is no buyer role. Users add supplier/reseller
+roles themselves in onboarding; `RUNNER` is approved by an admin (M5); `ADMIN` is granted only by seed or the
+`npm run admin:grant` script.
+
+### D8. Hand-written service worker instead of next-pwa/Serwist
+Next 16 builds with Turbopack by default, and the popular PWA plugins hook into webpack. A ~100-line
+`public/sw.js` covers what we need: precache the shell and offline page, cache-first for static assets and
+images, network-first for pages. M7 adds the offline catalogue cache.
+
+### D9. No web fonts
+The scaffold's Google fonts were removed. A system font stack costs zero bytes on 3G and renders instantly.
+
+### D10. Account deletion anonymises, it does not erase financial records
+NDPA lets us keep records we are legally required to keep. Deleting an account removes sessions, profile
+details, bank accounts and verification data, replaces the phone with a tombstone (`deleted:<id>`), and keeps
+orders and ledger entries (anonymised) for accounting. Implemented in M1 for users with no money in flight;
+M5 adds the "settle balance first" check.
+
+### D11. Seed campuses are real; hostels and pickup points are samples
+Campus names and locations are real. Hostel and pickup-point lists are a starting sample, marked "verify
+locally" in the seed, for admins to correct through the admin UI (M6).
+
+### D12. Integration tests apply the migration SQL files directly to a throwaway database
+The test setup recreates the `campusplug_test` schema and runs every `prisma/migrations/*/migration.sql` in
+order, so tests exercise the exact production DDL (including triggers) and do not depend on the Prisma CLI.
+
+### D13. IDs are `cuid()`; timestamps are UTC
+Displayed in `Africa/Lagos` (WAT, UTC+1, no DST).
+
+### D14. i18n is a small typed dictionary, not a library
+`en` is the source of truth; `pcm` (Pidgin) entries are optional and fall back to English. Locale comes from a
+cookie, then the user's saved preference. Keeps the bundle small; can move to `next-intl` later if needed.
+
+### D15. Phone numbers
+Accepted inputs: `0803…`, `803…`, `234803…`, `+234 803…` (spaces, dashes and brackets ignored). Stored as
+E.164 `+234XXXXXXXXXX`; the national number must be 10 digits starting with 7, 8 or 9. Nigerian numbers only
+for now.
+
+### D16. Delivery code and dispute window
+See PLAN.md §4 and open question 1. Code entered at handover = buyer confirmation (completes immediately).
+Without a code, 48 h to confirm or dispute, then auto-complete.
+
+### D17. Migration SQL in this repo was generated with Prisma's WASM schema engine
+The build sandbox could not download Prisma's native engine, so the initial migration was produced by
+`@prisma/schema-engine-wasm` at the exact engine commit used by prisma 7.10.1 (same output as
+`prisma migrate dev`). On a normal machine use the usual `npx prisma migrate dev`.

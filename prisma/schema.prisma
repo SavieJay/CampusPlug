@@ -1,0 +1,964 @@
+// CampusPlug data model
+//
+// Conventions
+// - Money: every `*Kobo` field is an integer number of kobo (₦1 = 100 kobo). Never floats.
+// - Rates: every `*Bps` field is basis points (1% = 100 bps).
+// - Phone numbers are stored in E.164 form (+234XXXXXXXXXX).
+// - Ledger tables are append-only and double-entry; triggers in the first migration
+//   reject UPDATE/DELETE and any transaction whose entries do not sum to zero.
+// - Orders snapshot every price and fee at checkout, so later config or price changes
+//   never alter an existing order.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────── Enums ───────────────────────────────
+
+/// Buyer is implicit: anyone can buy, with or without an account.
+enum Role {
+  SUPPLIER
+  RESELLER
+  RUNNER
+  ADMIN
+}
+
+enum Locale {
+  en
+  pcm // Nigerian Pidgin
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum OtpPurpose {
+  LOGIN
+  CHECKOUT
+  ORDER_ACCESS
+}
+
+enum OtpChannel {
+  SMS
+  WHATSAPP
+}
+
+enum KycStatus {
+  NOT_STARTED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum KycIdType {
+  BVN
+  NIN
+}
+
+enum StudentVerificationMethod {
+  SCHOOL_EMAIL
+  MATRIC_AND_ID
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ProductStatus {
+  DRAFT
+  PENDING_REVIEW
+  ACTIVE
+  PAUSED
+  REMOVED
+}
+
+enum MarginType {
+  FIXED // marginValue is kobo per unit
+  PERCENT // marginValue is bps of the unit base price
+}
+
+enum DeliveryMethod {
+  PICKUP_POINT
+  CAMPUS_RUNNER
+  SUPPLIER_ARRANGED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID_ESCROW
+  SUPPLIER_ACCEPTED
+  PACKED
+  OUT_FOR_DELIVERY
+  READY_FOR_PICKUP
+  DELIVERED
+  COMPLETED
+  CANCELLED
+  REFUNDED
+  DISPUTED
+}
+
+enum ActorType {
+  BUYER
+  USER
+  ADMIN
+  SYSTEM
+}
+
+enum PaymentProvider {
+  MOCK
+  PAYSTACK
+  FLUTTERWAVE
+}
+
+enum PaymentMethod {
+  CARD
+  BANK_TRANSFER
+  USSD
+  PAY_ON_DELIVERY
+}
+
+enum PaymentStatus {
+  INITIALIZED
+  SUCCEEDED
+  FAILED
+  ABANDONED
+  REVERSED
+}
+
+enum LedgerAccountType {
+  BUYER_PAYMENTS // clearing account for money received from the gateway
+  ESCROW // held for orders until completion
+  SUPPLIER_BALANCE
+  RESELLER_BALANCE
+  RUNNER_BALANCE
+  PLATFORM_REVENUE
+  REFUNDS // owed back to buyers
+  PAYOUTS_IN_TRANSIT // sent to the transfer provider, not yet settled
+  GATEWAY_FEES // processing fees absorbed by the platform
+}
+
+enum LedgerTxnType {
+  PAYMENT_CAPTURED
+  ESCROW_RELEASED
+  REFUND
+  PARTIAL_REFUND
+  PAYOUT_INITIATED
+  PAYOUT_SETTLED
+  PAYOUT_FAILED
+  ADJUSTMENT
+}
+
+enum PayoutSource {
+  SUPPLIER
+  RESELLER
+  RUNNER
+}
+
+enum PayoutStatus {
+  REQUESTED
+  PROCESSING
+  PAID
+  FAILED
+  REVERSED
+}
+
+enum DisputeReason {
+  NOT_DELIVERED
+  WRONG_ITEM
+  DAMAGED
+  NOT_AS_DESCRIBED
+  OTHER
+}
+
+enum DisputeStatus {
+  OPEN
+  RESOLVED_REFUND
+  RESOLVED_PARTIAL_REFUND
+  RESOLVED_RELEASE
+  WITHDRAWN
+}
+
+enum RatingTarget {
+  SUPPLIER
+  RESELLER
+  RUNNER
+}
+
+enum ReportReason {
+  DRUGS
+  WEAPONS
+  COUNTERFEIT
+  EXAM_MATERIALS
+  SCAM
+  OFFENSIVE
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  ACTIONED
+  DISMISSED
+}
+
+enum NotificationChannel {
+  IN_APP
+  SMS
+  WHATSAPP
+}
+
+// ──────────────────────── Identity & access ────────────────────────
+
+model User {
+  id                    String     @id @default(cuid())
+  phone                 String     @unique
+  name                  String?
+  email                 String?
+  roles                 Role[]     @default([])
+  locale                Locale     @default(en)
+  homeCampusId          String?
+  isVerifiedStudent     Boolean    @default(false)
+  status                UserStatus @default(ACTIVE)
+  /// NDPA: when and to which version of the privacy notice the user consented.
+  privacyConsentAt      DateTime?
+  privacyConsentVersion String?
+  lastLoginAt           DateTime?
+  deletedAt             DateTime?
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+
+  homeCampus                   Campus?               @relation(fields: [homeCampusId], references: [id])
+  sessions                     Session[]
+  supplierProfile              SupplierProfile?
+  resellerProfile              ResellerProfile?
+  runnerProfile                RunnerProfile?
+  kycChecks                    KycCheck[]
+  studentVerifications         StudentVerification[] @relation("StudentVerificationUser")
+  reviewedStudentVerifications StudentVerification[] @relation("StudentVerificationReviewer")
+  bankAccounts                 BankAccount[]
+  payouts                      Payout[]
+  ledgerAccounts               LedgerAccount[]
+  notifications                Notification[]
+  ratingsReceived              Rating[]              @relation("RatingTarget")
+  reportsFiled                 Report[]              @relation("ReportReporter")
+  reportsHandled               Report[]              @relation("ReportHandler")
+  disputesResolved             Dispute[]
+  auditLogs                    AuditLog[]
+  ordersAsBuyer                Order[]               @relation("OrderBuyer")
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  /// SHA-256 of the random token held in the httpOnly cookie. The raw token is never stored.
+  tokenHash  String   @unique
+  userId     String
+  expiresAt  DateTime
+  lastSeenAt DateTime @default(now())
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model OtpChallenge {
+  id          String     @id @default(cuid())
+  phone       String
+  purpose     OtpPurpose
+  channel     OtpChannel @default(SMS)
+  /// HMAC-SHA256 of the code, keyed with OTP_SECRET. The code itself is never stored.
+  codeHash    String
+  attempts    Int        @default(0)
+  maxAttempts Int        @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  /// Salted hash of the requester IP, used only for rate limiting.
+  ipHash      String?
+  createdAt   DateTime   @default(now())
+
+  @@index([phone, purpose, createdAt])
+  @@index([ipHash, createdAt])
+}
+
+// ───────────────────────────── Campuses ─────────────────────────────
+
+model Campus {
+  id                   String   @id @default(cuid())
+  slug                 String   @unique
+  name                 String
+  shortName            String
+  city                 String
+  state                String
+  isActive             Boolean  @default(true)
+  /// Defaults used when a hostel or pickup point has no zone.
+  defaultPickupFeeKobo Int      @default(0)
+  defaultRunnerFeeKobo Int      @default(20000)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  zones                DeliveryZone[]
+  hostels              Hostel[]
+  pickupPoints         PickupPoint[]
+  users                User[]
+  suppliers            SupplierProfile[]
+  storefronts          Storefront[]
+  runners              RunnerProfile[]
+  products             Product[]
+  orders               Order[]
+  studentVerifications StudentVerification[]
+}
+
+model DeliveryZone {
+  id            String   @id @default(cuid())
+  campusId      String
+  name          String
+  pickupFeeKobo Int      @default(0)
+  runnerFeeKobo Int      @default(20000)
+  createdAt     DateTime @default(now())
+
+  campus       Campus        @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  hostels      Hostel[]
+  pickupPoints PickupPoint[]
+  orders       Order[]
+
+  @@unique([campusId, name])
+}
+
+model Hostel {
+  id       String  @id @default(cuid())
+  campusId String
+  zoneId   String?
+  name     String
+  isActive Boolean @default(true)
+
+  campus Campus        @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  zone   DeliveryZone? @relation(fields: [zoneId], references: [id])
+  orders Order[]
+
+  @@unique([campusId, name])
+}
+
+model PickupPoint {
+  id          String  @id @default(cuid())
+  campusId    String
+  zoneId      String?
+  name        String
+  /// Landmark or directions shown to buyers, e.g. "Beside the bookshop, opposite the main gate".
+  description String?
+  isActive    Boolean @default(true)
+
+  campus Campus        @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  zone   DeliveryZone? @relation(fields: [zoneId], references: [id])
+  orders Order[]
+
+  @@unique([campusId, name])
+}
+
+// ───────────────────────────── Profiles ─────────────────────────────
+
+model SupplierProfile {
+  id               String    @id @default(cuid())
+  userId           String    @unique
+  businessName     String
+  slug             String    @unique
+  description      String?
+  campusId         String?
+  /// Where goods are dispatched from, shown to admins and runners (not buyers).
+  dispatchLocation String?
+  kycStatus        KycStatus @default(NOT_STARTED)
+  isPaused         Boolean   @default(false)
+  pauseMessage     String?
+  pausedUntil      DateTime?
+  ratingSum        Int       @default(0)
+  ratingCount      Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campus   Campus?   @relation(fields: [campusId], references: [id])
+  products Product[]
+  orders   Order[]
+}
+
+model ResellerProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  displayName String
+  ratingSum   Int      @default(0)
+  ratingCount Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storefronts Storefront[]
+  orders      Order[]
+}
+
+model RunnerProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  campusId    String
+  isApproved  Boolean  @default(false)
+  isAvailable Boolean  @default(true)
+  ratingSum   Int      @default(0)
+  ratingCount Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campus Campus  @relation(fields: [campusId], references: [id])
+  orders Order[]
+}
+
+/// BVN/NIN check via a KYC provider. Only a hash and the last 4 digits are kept (NDPA data minimisation).
+model KycCheck {
+  id            String    @id @default(cuid())
+  userId        String
+  idType        KycIdType
+  idNumberHash  String
+  idNumberLast4 String
+  provider      String
+  providerRef   String?
+  status        KycStatus @default(PENDING)
+  matchedName   String?
+  failureReason String?
+  createdAt     DateTime  @default(now())
+  verifiedAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([idNumberHash])
+}
+
+model StudentVerification {
+  id              String                    @id @default(cuid())
+  userId          String
+  campusId        String
+  method          StudentVerificationMethod
+  schoolEmail     String?
+  matricNumber    String?
+  idPhotoKey      String?
+  status          ReviewStatus              @default(PENDING)
+  reviewedById    String?
+  reviewedAt      DateTime?
+  rejectionReason String?
+  createdAt       DateTime                  @default(now())
+
+  user       User   @relation("StudentVerificationUser", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User?  @relation("StudentVerificationReviewer", fields: [reviewedById], references: [id])
+  campus     Campus @relation(fields: [campusId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+}
+
+// ───────────────────────────── Catalogue ─────────────────────────────
+
+model Category {
+  id        String  @id @default(cuid())
+  slug      String  @unique
+  name      String
+  namePcm   String?
+  sortOrder Int     @default(0)
+
+  products Product[]
+}
+
+model Product {
+  id                 String        @id @default(cuid())
+  supplierId         String
+  categoryId         String
+  campusId           String
+  title              String
+  slug               String
+  description        String
+  /// Default unit base price. A variant may override it.
+  basePriceKobo      Int
+  /// Supplier's limits on the reseller margin per unit, in kobo, applied however the margin is set.
+  marginMinKobo      Int           @default(0)
+  marginMaxKobo      Int?
+  status             ProductStatus @default(DRAFT)
+  allowPayOnDelivery Boolean       @default(false)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  supplier        SupplierProfile  @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  category        Category         @relation(fields: [categoryId], references: [id])
+  campus          Campus           @relation(fields: [campusId], references: [id])
+  images          ProductImage[]
+  variants        ProductVariant[]
+  storefrontItems StorefrontItem[]
+  orderItems      OrderItem[]
+  reports         Report[]
+
+  @@unique([supplierId, slug])
+  @@index([status, campusId, categoryId])
+}
+
+model ProductImage {
+  id         String  @id @default(cuid())
+  productId  String
+  storageKey String
+  url        String
+  width      Int
+  height     Int
+  bytes      Int
+  position   Int     @default(0)
+  alt        String?
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, position])
+}
+
+/// Every product has at least one variant; a product without options has a single "Default" variant.
+model ProductVariant {
+  id                String   @id @default(cuid())
+  productId         String
+  label             String
+  /// e.g. {"size":"L","colour":"Black"}
+  options           Json     @default("{}")
+  sku               String?
+  priceOverrideKobo Int?
+  stock             Int      @default(0)
+  isActive          Boolean  @default(true)
+  position          Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([productId])
+}
+
+// ─────────────────────────── Storefronts ───────────────────────────
+
+model Storefront {
+  id           String    @id @default(cuid())
+  resellerId   String
+  /// Public short path: /s/<slug>, e.g. /s/ada-snacks
+  slug         String    @unique
+  name         String
+  tagline      String?
+  campusId     String?
+  isPaused     Boolean   @default(false)
+  pauseMessage String?
+  pausedUntil  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  reseller ResellerProfile  @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  campus   Campus?          @relation(fields: [campusId], references: [id])
+  items    StorefrontItem[]
+  orders   Order[]
+  reports  Report[]
+
+  @@index([resellerId])
+}
+
+/// A product a reseller has added to their store, with their margin.
+model StorefrontItem {
+  id           String     @id @default(cuid())
+  storefrontId String
+  productId    String
+  /// Short public code used in share links: /s/<storefront>/p/<code>
+  code         String     @unique
+  marginType   MarginType
+  /// Kobo per unit when FIXED, bps of the base price when PERCENT.
+  marginValue  Int
+  position     Int        @default(0)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  storefront Storefront  @relation(fields: [storefrontId], references: [id], onDelete: Cascade)
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@unique([storefrontId, productId])
+}
+
+// ───────────────────────────── Orders ─────────────────────────────
+
+/// One order = one supplier. A multi-supplier cart (stretch goal) becomes several orders under one Payment.
+model Order {
+  id             String         @id @default(cuid())
+  /// Human-friendly reference, e.g. CP-7K3X9A
+  code           String         @unique
+  /// Random token for the buyer's tracking link; possession grants read access to the order.
+  trackingToken  String         @unique
+  storefrontId   String
+  resellerId     String
+  supplierId     String
+  buyerUserId    String?
+  buyerPhone     String
+  buyerName      String
+  campusId       String
+  deliveryMethod DeliveryMethod
+  deliveryZoneId String?
+  pickupPointId  String?
+  hostelId       String?
+  /// Room, department or meeting point typed by the buyer.
+  deliveryNote   String?
+  runnerId       String?
+  /// For SUPPLIER_ARRANGED deliveries (inter-campus/off-campus).
+  trackingNote   String?
+  status         OrderStatus    @default(PENDING_PAYMENT)
+  paymentMethod  PaymentMethod
+  paymentId      String?
+
+  // Money snapshot at checkout (kobo). DB CHECK: totalKobo = itemsBaseKobo + itemsMarginKobo + deliveryFeeKobo
+  itemsBaseKobo        Int
+  itemsMarginKobo      Int
+  deliveryFeeKobo      Int
+  totalKobo            Int
+  /// Platform's cut of the reseller margin.
+  platformFeeKobo      Int
+  /// Flat platform fee charged to the supplier.
+  supplierFeeKobo      Int
+  supplierEarningsKobo Int
+  resellerEarningsKobo Int
+  /// Fee settings in force at checkout, e.g. {"platformFeeBps":1000,"supplierFlatFeeKobo":0}
+  feeSnapshot          Json
+  refundedKobo         Int  @default(0)
+
+  /// HMAC of the delivery code the buyer reads out at handover.
+  deliveryCodeHash String?
+  paymentExpiresAt DateTime?
+  paidAt           DateTime?
+  acceptedAt       DateTime?
+  deliveredAt      DateTime?
+  buyerConfirmedAt DateTime?
+  autoCompleteAt   DateTime?
+  completedAt      DateTime?
+  cancelledAt      DateTime?
+  cancelReason     String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  storefront   Storefront          @relation(fields: [storefrontId], references: [id])
+  reseller     ResellerProfile     @relation(fields: [resellerId], references: [id])
+  supplier     SupplierProfile     @relation(fields: [supplierId], references: [id])
+  buyerUser    User?               @relation("OrderBuyer", fields: [buyerUserId], references: [id])
+  campus       Campus              @relation(fields: [campusId], references: [id])
+  deliveryZone DeliveryZone?       @relation(fields: [deliveryZoneId], references: [id])
+  pickupPoint  PickupPoint?        @relation(fields: [pickupPointId], references: [id])
+  hostel       Hostel?             @relation(fields: [hostelId], references: [id])
+  runner       RunnerProfile?      @relation(fields: [runnerId], references: [id])
+  payment      Payment?            @relation(fields: [paymentId], references: [id])
+  items        OrderItem[]
+  events       OrderEvent[]
+  ledgerTxns   LedgerTransaction[]
+  ratings      Rating[]
+  dispute      Dispute?
+
+  @@index([supplierId, status])
+  @@index([resellerId, status])
+  @@index([buyerPhone])
+  @@index([status, autoCompleteAt])
+}
+
+model OrderItem {
+  id               String  @id @default(cuid())
+  orderId          String
+  productId        String
+  variantId        String
+  storefrontItemId String?
+  titleSnapshot    String
+  variantLabel     String
+  imageUrl         String?
+  quantity         Int
+  unitBaseKobo     Int
+  unitMarginKobo   Int
+  /// DB CHECK: unitPriceKobo = unitBaseKobo + unitMarginKobo; lineTotalKobo = unitPriceKobo * quantity
+  unitPriceKobo    Int
+  lineTotalKobo    Int
+
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product        Product         @relation(fields: [productId], references: [id])
+  variant        ProductVariant  @relation(fields: [variantId], references: [id])
+  storefrontItem StorefrontItem? @relation(fields: [storefrontItemId], references: [id])
+
+  @@index([orderId])
+}
+
+/// Status history and audit trail for an order. Append-only.
+model OrderEvent {
+  id          String       @id @default(cuid())
+  orderId     String
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  actorType   ActorType
+  actorUserId String?
+  note        String?
+  meta        Json?
+  createdAt   DateTime     @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+// ───────────────────────────── Payments ─────────────────────────────
+
+model Payment {
+  id                    String          @id @default(cuid())
+  provider              PaymentProvider
+  method                PaymentMethod
+  /// Our reference, sent to the provider; unique so retries and webhooks are idempotent.
+  reference             String          @unique
+  providerTransactionId String?
+  amountKobo            Int
+  currency              String          @default("NGN")
+  status                PaymentStatus   @default(INITIALIZED)
+  buyerPhone            String
+  authorizationUrl      String?
+  /// Gateway fee reported by the provider, absorbed by the platform.
+  gatewayFeeKobo        Int?
+  paidAt                DateTime?
+  lastVerifiedAt        DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  orders     Order[]
+  ledgerTxns LedgerTransaction[]
+
+  @@index([status, createdAt])
+}
+
+/// Every inbound webhook, stored before processing. (provider, eventKey) is unique, so replays are no-ops.
+model WebhookEvent {
+  id             String          @id @default(cuid())
+  provider       PaymentProvider
+  eventKey       String
+  eventType      String
+  signatureValid Boolean
+  payload        Json
+  receivedAt     DateTime        @default(now())
+  processedAt    DateTime?
+  error          String?
+
+  @@unique([provider, eventKey])
+}
+
+// ───────────────────────────── Ledger ─────────────────────────────
+
+/// One account per (type, owner). ownerKey is the userId, or "platform" for platform-wide accounts.
+model LedgerAccount {
+  id        String            @id @default(cuid())
+  type      LedgerAccountType
+  ownerKey  String
+  userId    String?
+  createdAt DateTime          @default(now())
+
+  user    User?         @relation(fields: [userId], references: [id])
+  entries LedgerEntry[]
+
+  @@unique([type, ownerKey])
+}
+
+model LedgerTransaction {
+  id             String        @id @default(cuid())
+  type           LedgerTxnType
+  /// Makes every money movement idempotent, e.g. "capture:<paymentRef>", "release:<orderId>".
+  idempotencyKey String        @unique
+  orderId        String?
+  paymentId      String?
+  payoutId       String?
+  description    String?
+  createdAt      DateTime      @default(now())
+
+  order   Order?        @relation(fields: [orderId], references: [id])
+  payment Payment?      @relation(fields: [paymentId], references: [id])
+  payout  Payout?       @relation(fields: [payoutId], references: [id])
+  entries LedgerEntry[]
+
+  @@index([orderId])
+}
+
+/// Signed amount: debit > 0, credit < 0. Entries in a transaction sum to zero (enforced by a deferred DB trigger).
+model LedgerEntry {
+  id            String   @id @default(cuid())
+  transactionId String
+  accountId     String
+  amountKobo    Int
+  createdAt     DateTime @default(now())
+
+  transaction LedgerTransaction @relation(fields: [transactionId], references: [id])
+  account     LedgerAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([accountId])
+  @@index([transactionId])
+}
+
+// ───────────────────────────── Payouts ─────────────────────────────
+
+model BankAccount {
+  id            String          @id @default(cuid())
+  userId        String
+  bankCode      String
+  bankName      String
+  accountNumber String
+  /// Name returned by the provider's resolve-account call.
+  accountName   String
+  provider      PaymentProvider
+  /// Paystack transfer recipient code (or equivalent).
+  recipientCode String?
+  isDefault     Boolean         @default(false)
+  verifiedAt    DateTime?
+  createdAt     DateTime        @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payouts Payout[]
+
+  @@unique([userId, bankCode, accountNumber])
+}
+
+model Payout {
+  id                   String          @id @default(cuid())
+  userId               String
+  bankAccountId        String
+  source               PayoutSource
+  amountKobo           Int
+  status               PayoutStatus    @default(REQUESTED)
+  provider             PaymentProvider
+  /// Our transfer reference; unique for idempotent retries.
+  reference            String          @unique
+  providerTransferCode String?
+  failureReason        String?
+  requestedAt          DateTime        @default(now())
+  processedAt          DateTime?
+  paidAt               DateTime?
+
+  user        User                @relation(fields: [userId], references: [id])
+  bankAccount BankAccount         @relation(fields: [bankAccountId], references: [id])
+  ledgerTxns  LedgerTransaction[]
+
+  @@index([userId, status])
+}
+
+// ─────────────────────────── Trust & safety ───────────────────────────
+
+model Rating {
+  id           String       @id @default(cuid())
+  orderId      String
+  targetType   RatingTarget
+  targetUserId String
+  stars        Int
+  comment      String?
+  createdAt    DateTime     @default(now())
+
+  order      Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  targetUser User  @relation("RatingTarget", fields: [targetUserId], references: [id])
+
+  @@unique([orderId, targetType])
+  @@index([targetUserId])
+}
+
+model Dispute {
+  id            String        @id @default(cuid())
+  orderId       String        @unique
+  openedByPhone String
+  reason        DisputeReason
+  details       String
+  evidenceKeys  String[]      @default([])
+  status        DisputeStatus @default(OPEN)
+  resolution    String?
+  refundKobo    Int?
+  resolvedById  String?
+  resolvedAt    DateTime?
+  createdAt     DateTime      @default(now())
+
+  order      Order @relation(fields: [orderId], references: [id])
+  resolvedBy User? @relation(fields: [resolvedById], references: [id])
+
+  @@index([status])
+}
+
+model Report {
+  id             String       @id @default(cuid())
+  productId      String?
+  storefrontId   String?
+  reporterUserId String?
+  reporterPhone  String?
+  reason         ReportReason
+  details        String?
+  status         ReportStatus @default(OPEN)
+  handledById    String?
+  handledAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  product    Product?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+  storefront Storefront? @relation(fields: [storefrontId], references: [id], onDelete: SetNull)
+  reporter   User?       @relation("ReportReporter", fields: [reporterUserId], references: [id])
+  handledBy  User?       @relation("ReportHandler", fields: [handledById], references: [id])
+
+  @@index([status])
+}
+
+// ─────────────────────── Notifications & ops ───────────────────────
+
+model Notification {
+  id        String              @id @default(cuid())
+  userId    String?
+  phone     String?
+  channel   NotificationChannel
+  /// Template key, e.g. "order.paid.supplier"
+  type      String
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  sentAt    DateTime?
+  error     String?
+  createdAt DateTime            @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String?
+  meta        Json?
+  createdAt   DateTime @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([actorUserId, createdAt])
+}
+
+/// Single-row table (id = 1) of platform settings editable by admins.
+model PlatformConfig {
+  id                    Int      @id @default(1)
+  /// Platform's cut of the reseller margin.
+  platformFeeBps        Int      @default(1000)
+  /// Flat fee per order charged to the supplier.
+  supplierFlatFeeKobo   Int      @default(0)
+  minPayoutKobo         Int      @default(100000)
+  autoCompleteHours     Int      @default(48)
+  disputeWindowHours    Int      @default(48)
+  paymentTimeoutMinutes Int      @default(30)
+  maxOrderKobo          Int      @default(50000000)
+  podEnabled            Boolean  @default(true)
+  podMaxOrderKobo       Int      @default(1000000)
+  /// Completed orders a buyer phone needs before pay-on-delivery unlocks above the low-value limit.
+  podTrustedMinOrders   Int      @default(3)
+  privacyNoticeVersion  String   @default("2026-12-01")
+  updatedAt             DateTime @updatedAt
+}
