@@ -1,7 +1,7 @@
 # CampusPlug: plan, architecture and data model
 
-Status: **reviewed** on 9 Dec 2026. Fees, delivery and pay-on-delivery follow the owner's decisions
-(DECISIONS D19–D23). The authoritative data model is [`prisma/schema.prisma`](../prisma/schema.prisma) plus the
+Status: **reviewed** on 9 Dec 2026, updated 10 Dec 2026. Fees, delivery and pay-on-delivery follow the owner's
+decisions (DECISIONS D19–D23, D31–D32). The authoritative data model is [`prisma/schema.prisma`](../prisma/schema.prisma) plus the
 hand-written guards in the migrations. Decisions and their reasons are logged in [`DECISIONS.md`](../DECISIONS.md).
 
 ## 1. Architecture
@@ -57,9 +57,9 @@ Principles
 | Identity | `User`, `Session`, `OtpChallenge` | Phone (E.164) is the identity. Roles are an enum array (`SUPPLIER`, `RESELLER`, `RUNNER`, `ADMIN`); buying needs no role or account. Sessions store only a SHA-256 of the cookie token. OTP codes are stored as HMACs. |
 | Campuses | `Campus`, `DeliveryZone`, `Hostel`, `PickupPoint` | Campus and zone fees are *suggested* delivery fees that pre-fill a new supplier's rates. Adding a campus is an admin action. |
 | Profiles & trust | `SupplierProfile`, `SupplierDeliveryRate`, `ResellerProfile`, `RunnerProfile`, `KycCheck`, `StudentVerification` | Suppliers set their own delivery fee per campus and method. Runners are campus helpers a supplier assigns and pays directly; they have no platform balance. KYC keeps only a hash and the last 4 digits of the BVN/NIN. |
-| Catalogue | `Category`, `Product`, `ProductImage`, `ProductVariant` | Every product has ≥1 variant (a "Default" one if it has no options); stock is per variant; a variant may override the base price. The supplier sets margin limits and whether pay on delivery is allowed, per product. |
+| Catalogue | `Category`, `Product`, `ProductImage`, `ProductVariant` | Every product has ≥1 variant (a "Default" one if it has no options); stock is per variant; a variant may override the base price. The supplier decides, per product, whether pay on delivery is allowed. Suppliers don't limit reseller profit. |
 | Boosts | `BoostPlan`, `ProductBoost` | Suppliers pay for a time-limited boost; boosted products are shown first, marked "Promoted", in reseller catalogue and search results they already match. |
-| Storefronts | `Storefront`, `StorefrontItem` | `/s/<slug>` per reseller; each item carries the reseller's margin (`FIXED` kobo or `PERCENT` bps) and a short `code` for share links. |
+| Storefronts | `Storefront`, `StorefrontItem` | `/s/<slug>` per reseller; each item carries the reseller's margin (`FIXED` kobo or `PERCENT` bps, any amount) and a short `code` for share links. |
 | Orders | `Order`, `OrderItem`, `OrderEvent` | One supplier per order. Every price, fee and earning is snapshotted at checkout. `OrderEvent` is the append-only status history. |
 | Payments | `Payment`, `WebhookEvent` | `purpose` is `ORDER` or `BOOST`. For bank transfer the dynamic virtual account (number, bank, name, expiry) is stored on the payment. Unique references make webhooks idempotent. |
 | Ledger | `LedgerAccount`, `LedgerTransaction`, `LedgerEntry` | Accounts per `(type, owner)`: buyer payments (gateway clearing), escrow, supplier balance, reseller balance, platform revenue, refunds, payouts in transit, gateway fees. Entries are signed (debit +, credit −). Each transaction has an idempotency key. |
@@ -79,9 +79,11 @@ Principles
 
 ## 3. Money
 
-### Fees (D19)
+### Fees (D19, D31, D32)
 
-- **Resellers:** CampusPlug takes **2% of the reseller's margin** on each sale. It's the only per-order fee.
+- **Resellers:** CampusPlug takes **10% of the reseller's profit (margin)** on each sale. It's the only per-order fee.
+  Resellers set any profit they like (D32); the only ceiling is the platform's maximum order total (₦500,000,
+  admin-editable), which one item's selling price can't exceed.
 - **Suppliers:** no per-order fee. Suppliers can **pay for boosts** to rank first in the reseller catalogue
   and search.
 - **Buyers:** pay the selling price plus the supplier's delivery fee. They never see the base price or the split.
@@ -94,16 +96,16 @@ Supplier base ₦1,500 · reseller margin ₦300 · campus delivery ₦200 (set 
 |---|---|
 | Buyer pays | **₦2,000** (1,500 + 300 + 200) |
 | Supplier gets | ₦1,700 (base + delivery fee) |
-| Reseller gets | ₦294 (300 − 2%) |
-| Platform keeps | ₦6 |
+| Reseller gets | ₦270 (300 − 10%) |
+| Platform keeps | ₦30 |
 
 | Event | Debit | Credit |
 |---|---|---|
 | Payment confirmed | `BUYER_PAYMENTS` 2,000 | `ESCROW` 2,000 |
-| Order completed | `ESCROW` 2,000 | `SUPPLIER_BALANCE` 1,700 · `RESELLER_BALANCE` 294 · `PLATFORM_REVENUE` 6 |
-| Payout requested | `RESELLER_BALANCE` 294 | `PAYOUTS_IN_TRANSIT` 294 |
-| Transfer succeeded | `PAYOUTS_IN_TRANSIT` 294 | `BUYER_PAYMENTS` 294 |
-| Transfer failed | `PAYOUTS_IN_TRANSIT` 294 | `RESELLER_BALANCE` 294 (back to available) |
+| Order completed | `ESCROW` 2,000 | `SUPPLIER_BALANCE` 1,700 · `RESELLER_BALANCE` 270 · `PLATFORM_REVENUE` 30 |
+| Payout requested | `RESELLER_BALANCE` 270 | `PAYOUTS_IN_TRANSIT` 270 |
+| Transfer succeeded | `PAYOUTS_IN_TRANSIT` 270 | `BUYER_PAYMENTS` 270 |
+| Transfer failed | `PAYOUTS_IN_TRANSIT` 270 | `RESELLER_BALANCE` 270 (back to available) |
 | Full refund | `ESCROW` 2,000 | `REFUNDS` 2,000, then `REFUNDS` → `BUYER_PAYMENTS` when sent |
 | Gateway fee | `GATEWAY_FEES` | `BUYER_PAYMENTS` |
 
@@ -114,7 +116,7 @@ When the order completes, the margin is taken from the supplier's balance:
 
 | Event | Debit | Credit |
 |---|---|---|
-| Order completed (`POD_SETTLED`) | `SUPPLIER_BALANCE` 300 | `RESELLER_BALANCE` 294 · `PLATFORM_REVENUE` 6 |
+| Order completed (`POD_SETTLED`) | `SUPPLIER_BALANCE` 300 | `RESELLER_BALANCE` 270 · `PLATFORM_REVENUE` 30 |
 
 The supplier ends up with ₦1,700 (cash) and a balance ₦300 lower, which can go negative. Pay on delivery
 needs the supplier to allow it on the product, and an order of ₦10,000 or less **or** a buyer with 3+ completed
@@ -136,15 +138,15 @@ Reseller dashboard: **pending** = earnings on orders still in escrow; **availabl
 
 The platform absorbs payment processing. At published Paystack rates (1.5% + ₦100, the ₦100 waived under
 ₦2,500, capped at ₦2,000; transfers ₦10–₦50) the example order costs about ₦30 to collect plus ₦10–₦20 to pay
-out, against ₦6 of revenue. A ₦5,000 order with a ₦500 margin costs about ₦175 to collect against ₦10.
-OPay's merchant rates aren't published; get them in writing before launch.
+out, against ₦30 of revenue: roughly break-even. Orders of ₦2,500 and up pay the ₦100 flat part: a ₦5,000 order
+with a ₦500 margin costs about ₦175 to collect against ₦50. OPay's merchant rates aren't published; get them in
+writing before launch.
 
 ## 4. Payments (D23)
 
 - **Primary method: bank transfer to a dynamic virtual account.** At checkout the buyer gets a one-time account
   number for the exact amount, valid for a short window (30 minutes by default), and pays from any bank app,
-  OPay or USSD banking. Students
-  already pay this way, and it avoids card failures.
+  OPay or USSD banking. Students already pay this way, and it avoids card failures.
 - **Provider: OPay** (Cashier API: per-order virtual accounts, card, USSD, OPay wallet; transfer-to-bank and
   account name enquiry for payouts). **Paystack** implements the same interface (Pay with Transfer, cards,
   Transfers API) as the fallback. Switching is one env var.
@@ -183,8 +185,8 @@ Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS 
 | # | Milestone | Deliverables | Done when |
 |---|---|---|---|
 | 1 | **Foundation** ✅ | Repo, schema + migrations + DB guards, seed, phone-OTP auth, roles + onboarding with NDPA consent, account deletion, dashboard shells, PWA, i18n, README, DECISIONS, CI | Done |
-| 2 | **Supplier side** ✅ | Product CRUD, variants & stock, margin limits, pay-on-delivery toggle, client-side WebP compression + server validation/resizing, storage provider (local + S3-compatible), delivery rate settings | Done |
-| 3 | **Reseller side** | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator with take-home after 2%, "My store", storefront, WhatsApp share, image card | Pricing/margin-limit and ranking tests; share card under 100 KB |
+| 2 | **Supplier side** ✅ | Product CRUD, variants & stock, pay-on-delivery toggle, client-side WebP compression + server validation/resizing, storage provider (local + S3-compatible), delivery rate settings | Done |
+| 3 | **Reseller side** | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator (any profit, take-home after the 10% fee), "My store", storefront, WhatsApp share, image card | Pricing and ranking tests; share card under 100 KB |
 | 4 | **Checkout & payments** | Product page + variant picker, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Fee split, kobo rounding, ledger balance, webhook replay, wrong-amount tests; Playwright checkout on mocks |
 | 5 | **Fulfilment & payouts** | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | State-machine tests; **end-to-end Playwright test of the definition of done** |
 | 6 | **Trust & admin** | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Refund ledger tests; admin authorization tests |
@@ -194,9 +196,8 @@ Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS 
 
 1. **Delivery code completes the order immediately** (default kept). Fast payouts for sellers, but no
    post-handover dispute window when the code was used. Alternative: still wait 48 h.
-2. **Who pays for payment processing?** The platform absorbs it today (see §3), which loses money on most orders
-   until boost revenue covers it. Options: a small buyer service fee shown at checkout, a higher reseller fee,
-   or accept the loss while growing. Needed before Milestone 4.
-3. **"2% from resellers" is implemented as 2% of the reseller's margin** (₦6 on a ₦300 margin). If you meant 2% of
-   the selling price, say so; it would need a rule for margins smaller than 2% of the price.
-4. **One storefront per reseller and one supplier per order** (default kept).
+2. **Who pays for payment processing?** The platform absorbs it today (see §3). At 10% it roughly breaks even on
+   orders under ₦2,500 but loses money on larger orders with small margins, until boost revenue covers it.
+   Options: a small buyer service fee shown at checkout, or accept the loss while growing. Needed before
+   Milestone 4.
+3. **One storefront per reseller and one supplier per order** (default kept).

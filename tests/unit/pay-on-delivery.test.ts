@@ -51,9 +51,9 @@ describe("pay on delivery rules", () => {
   });
 
   it("settlement moves the margin from the supplier to the reseller and platform", () => {
-    const money = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 30_000, deliveryFeeKobo: 20_000, platformFeeBps: 200 });
+    const money = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 30_000, deliveryFeeKobo: 20_000, platformFeeBps: 1_000 });
     const s = podSettlement(money);
-    expect(s).toEqual({ supplierDebitKobo: 30_000, resellerCreditKobo: 29_400, platformCreditKobo: 600 });
+    expect(s).toEqual({ supplierDebitKobo: 30_000, resellerCreditKobo: 27_000, platformCreditKobo: 3_000 });
     expect(s.resellerCreditKobo + s.platformCreditKobo).toBe(s.supplierDebitKobo);
   });
 });

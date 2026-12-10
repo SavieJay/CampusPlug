@@ -22,9 +22,9 @@ async function newSupplier() {
 }
 
 describe("platform config after the fee decision", () => {
-  it("charges 2% of the reseller margin and has no per-order supplier fee", async () => {
+  it("charges 10% of the reseller margin and has no per-order supplier fee", async () => {
     const config = await db.platformConfig.findUniqueOrThrow({ where: { id: 1 } });
-    expect(config.platformFeeBps).toBe(200);
+    expect(config.platformFeeBps).toBe(1_000);
     expect(config).not.toHaveProperty("supplierFlatFeeKobo");
     expect(config.podMaxOrderKobo).toBe(1_000_000);
     expect(config.podTrustedMinOrders).toBe(3);
@@ -39,7 +39,7 @@ describe("platform config after the fee decision", () => {
 describe("order money guards", () => {
   it("accepts an order whose supplier earnings are base + delivery, and rejects the old split", async () => {
     const { storefront: store, supplier } = await createCatalogueFixture(db);
-    const money = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 30_000, deliveryFeeKobo: 20_000, platformFeeBps: 200 });
+    const money = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 30_000, deliveryFeeKobo: 20_000, platformFeeBps: 1_000 });
     const base = {
       storefrontId: store.id,
       resellerId: store.resellerId,
@@ -49,7 +49,7 @@ describe("order money guards", () => {
       campusId: supplier.campusId!,
       deliveryMethod: "CAMPUS_DELIVERY" as const,
       paymentMethod: "BANK_TRANSFER" as const,
-      feeSnapshot: { platformFeeBps: 200 },
+      feeSnapshot: { platformFeeBps: 1_000 },
       ...money,
     };
     const ok = await db.order.create({ data: { ...base, code: `CP-G${Date.now()}`, trackingToken: `t-${Date.now()}` } });

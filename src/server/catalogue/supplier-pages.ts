@@ -26,8 +26,6 @@ export function toFormValues(p: EditableProduct) {
     description: p.description,
     categoryId: p.categoryId,
     basePrice: koboToNairaInput(p.basePriceKobo),
-    marginMin: p.marginMinKobo ? koboToNairaInput(p.marginMinKobo) : "",
-    marginMax: koboToNairaInput(p.marginMaxKobo),
     allowPayOnDelivery: p.allowPayOnDelivery,
     hasOptions,
     variants: p.variants.map((v) => ({

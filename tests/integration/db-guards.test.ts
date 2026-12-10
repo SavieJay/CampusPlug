@@ -95,7 +95,7 @@ describe("double-entry ledger", () => {
 });
 
 describe("money CHECK constraints", () => {
-  it("rejects a product with a zero price or inverted margin limits, and negative stock", async () => {
+  it("rejects a product with a zero price, and negative stock", async () => {
     const [supplier, category, campus] = await Promise.all([
       db.supplierProfile.findFirst(),
       db.category.findFirstOrThrow(),
@@ -114,9 +114,6 @@ describe("money CHECK constraints", () => {
       ).id;
     const base = { supplierId, categoryId: category.id, campusId: campus.id, title: "X", description: "X" };
     await expect(db.product.create({ data: { ...base, slug: `p0-${Date.now()}`, basePriceKobo: 0 } })).rejects.toThrow(/Product_price_positive/);
-    await expect(
-      db.product.create({ data: { ...base, slug: `p1-${Date.now()}`, basePriceKobo: 100, marginMinKobo: 500, marginMaxKobo: 100 } }),
-    ).rejects.toThrow(/Product_margin_limits/);
     const ok = await db.product.create({ data: { ...base, slug: `p2-${Date.now()}`, basePriceKobo: 100 } });
     await expect(db.productVariant.create({ data: { productId: ok.id, label: "Default", stock: -1 } })).rejects.toThrow(/stock_nonneg/);
   });

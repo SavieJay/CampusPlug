@@ -17,7 +17,6 @@ import type { StorageProvider } from "@/server/providers/storage";
 export const PRODUCT_LIMITS = {
   minPriceKobo: 5_000, // ₦50
   maxPriceKobo: 50_000_000, // ₦500,000, the platform's maximum order
-  maxMarginKobo: 50_000_000,
   maxVariants: 20,
   maxStock: 100_000,
 } as const;
@@ -76,16 +75,10 @@ export const productInputSchema = z
     description: z.string().trim().min(10, "Describe it in a sentence or two").max(1500),
     categoryId: z.string().min(1, "Choose a category").max(40),
     basePrice: requiredNaira("your price", PRODUCT_LIMITS.minPriceKobo, PRODUCT_LIMITS.maxPriceKobo),
-    marginMin: optionalNaira(0, PRODUCT_LIMITS.maxMarginKobo),
-    marginMax: optionalNaira(0, PRODUCT_LIMITS.maxMarginKobo),
     allowPayOnDelivery: z.boolean().default(false),
     variants: z.array(variantSchema).min(1, "Add at least one option").max(PRODUCT_LIMITS.maxVariants, "Up to 20 options"),
   })
   .superRefine((v, ctx) => {
-    const min = v.marginMin ?? 0;
-    if (v.marginMax !== null && v.marginMax < min) {
-      ctx.addIssue({ code: "custom", path: ["marginMax"], message: "Must be at least the minimum profit" });
-    }
     const seen = new Map<string, number>();
     v.variants.forEach((variant, i) => {
       const key = variant.label.toLowerCase();
@@ -160,8 +153,6 @@ export async function createProduct(db: Db, supplier: SupplierContext, raw: Prod
       slug,
       description: input.description,
       basePriceKobo: input.basePrice,
-      marginMinKobo: input.marginMin ?? 0,
-      marginMaxKobo: input.marginMax,
       allowPayOnDelivery: input.allowPayOnDelivery,
       status: "DRAFT",
       variants: { create: input.variants.map((v, i) => variantData(v, i)) },
@@ -220,8 +211,6 @@ export async function updateProduct(db: Db, supplierId: string, productId: strin
         description: input.description,
         categoryId: input.categoryId,
         basePriceKobo: input.basePrice,
-        marginMinKobo: input.marginMin ?? 0,
-        marginMaxKobo: input.marginMax,
         allowPayOnDelivery: input.allowPayOnDelivery,
         status,
       },
@@ -384,8 +373,6 @@ export async function getProductForEdit(db: DbLike, supplierId: string, productI
       categoryId: true,
       status: true,
       basePriceKobo: true,
-      marginMinKobo: true,
-      marginMaxKobo: true,
       allowPayOnDelivery: true,
       updatedAt: true,
       variants: {

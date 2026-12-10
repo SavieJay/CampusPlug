@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MoneyError } from "@/lib/money";
-import { checkMarginLimits, splitOrderMoney, unitMarginKobo, unitSellingPriceKobo } from "@/server/money/pricing";
+import { checkResellerMargin, splitOrderMoney, unitMarginKobo, unitSellingPriceKobo } from "@/server/money/pricing";
 
 describe("unit margin and selling price", () => {
   it("fixed margin is added to the base price", () => {
@@ -27,41 +27,50 @@ describe("unit margin and selling price", () => {
   });
 });
 
-describe("supplier margin limits", () => {
-  const limits = { minKobo: 10_000, maxKobo: 80_000 };
-  it("accepts margins inside the range, inclusive", () => {
-    expect(checkMarginLimits(10_000, limits)).toEqual({ ok: true });
-    expect(checkMarginLimits(80_000, limits)).toEqual({ ok: true });
+describe("reseller profit is uncapped (D32)", () => {
+  const maxOrder = 50_000_000; // ₦500,000
+
+  it("accepts any profit from ₦0 up, set by the reseller alone", () => {
+    expect(checkResellerMargin(150_000, 0, maxOrder)).toEqual({ ok: true });
+    expect(checkResellerMargin(150_000, 3_000_000, maxOrder)).toEqual({ ok: true }); // ₦30,000 on a ₦1,500 item
+    expect(checkResellerMargin(5_000, 49_995_000, maxOrder)).toEqual({ ok: true }); // exactly the order maximum
   });
-  it("reports which limit was broken", () => {
-    expect(checkMarginLimits(9_999, limits)).toEqual({ ok: false, reason: "below_min", limitKobo: 10_000 });
-    expect(checkMarginLimits(80_001, limits)).toEqual({ ok: false, reason: "above_max", limitKobo: 80_000 });
+
+  it("only stops a selling price above the platform's maximum order", () => {
+    expect(checkResellerMargin(5_000, 49_995_001, maxOrder)).toEqual({ ok: false, reason: "over_max_order", maxMarginKobo: 49_995_000 });
   });
-  it("treats a null max as no upper limit", () => {
-    expect(checkMarginLimits(10_000_000, { minKobo: 0, maxKobo: null })).toEqual({ ok: true });
+
+  it("percentage profit can go well past 100% (no 1000% cap)", () => {
+    expect(unitMarginKobo(5_000, { type: "PERCENT", value: 250_000 })).toBe(125_000); // 2500% of ₦50
+  });
+
+  it("rejects negative or fractional profit", () => {
+    expect(() => checkResellerMargin(150_000, -1, maxOrder)).toThrow(MoneyError);
+    expect(() => checkResellerMargin(150_000, 0.5, maxOrder)).toThrow(MoneyError);
   });
 });
 
-describe("order fee split (2% of the reseller margin; delivery fee to the supplier)", () => {
+describe("order fee split (10% of the reseller margin; delivery fee to the supplier)", () => {
   it("matches the worked example in PLAN.md", () => {
     // Base ₦1,500 + margin ₦300 + delivery ₦200.
-    const m = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 30_000, deliveryFeeKobo: 20_000, platformFeeBps: 200 });
+    const m = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 30_000, deliveryFeeKobo: 20_000, platformFeeBps: 1_000 });
     expect(m).toEqual({
       itemsBaseKobo: 150_000,
       itemsMarginKobo: 30_000,
       deliveryFeeKobo: 20_000,
       totalKobo: 200_000, // buyer pays ₦2,000
-      platformFeeKobo: 600, // ₦6
-      resellerEarningsKobo: 29_400, // ₦294
+      platformFeeKobo: 3_000, // ₦30
+      resellerEarningsKobo: 27_000, // ₦270
       supplierEarningsKobo: 170_000, // ₦1,700 = base + delivery
     });
   });
 
   it("every kobo the buyer pays is accounted for", () => {
     for (const [base, margin, delivery, bps] of [
-      [1, 0, 0, 200],
-      [99_999, 12_345, 15_000, 200],
-      [1_150_000, 50_000, 0, 200],
+      [1, 0, 0, 1_000],
+      [99_999, 12_345, 15_000, 1_000],
+      [1_150_000, 50_000, 0, 1_000],
+      [5_000, 49_995_000, 0, 1_000], // a very large, uncapped profit
       [333, 77, 1, 1_000],
       [500_000, 49_999, 25_000, 10_000],
     ]) {
@@ -72,21 +81,22 @@ describe("order fee split (2% of the reseller margin; delivery fee to the suppli
   });
 
   it("rounds the fee half-up once, on the order's total margin", () => {
-    // 2% of ₦0.25 = 0.5 kobo → 1 kobo; 2% of ₦0.24 = 0.48 kobo → 0.
-    expect(splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 25, deliveryFeeKobo: 0, platformFeeBps: 200 }).platformFeeKobo).toBe(1);
-    expect(splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 24, deliveryFeeKobo: 0, platformFeeBps: 200 }).platformFeeKobo).toBe(0);
+    // 10% of 5 kobo = 0.5 kobo → 1 kobo; 10% of 4 kobo = 0.4 kobo → 0; 10% of ₦1,234.55 = ₦123.455 → ₦123.46.
+    expect(splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 5, deliveryFeeKobo: 0, platformFeeBps: 1_000 }).platformFeeKobo).toBe(1);
+    expect(splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 4, deliveryFeeKobo: 0, platformFeeBps: 1_000 }).platformFeeKobo).toBe(0);
+    expect(splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 123_455, deliveryFeeKobo: 0, platformFeeBps: 1_000 }).platformFeeKobo).toBe(12_346);
   });
 
   it("a zero margin means no platform fee", () => {
-    const m = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 0, deliveryFeeKobo: 0, platformFeeBps: 200 });
+    const m = splitOrderMoney({ itemsBaseKobo: 150_000, itemsMarginKobo: 0, deliveryFeeKobo: 0, platformFeeBps: 1_000 });
     expect(m.platformFeeKobo).toBe(0);
     expect(m.resellerEarningsKobo).toBe(0);
   });
 
   it("rejects bad inputs", () => {
-    expect(() => splitOrderMoney({ itemsBaseKobo: 0, itemsMarginKobo: 0, deliveryFeeKobo: 0, platformFeeBps: 200 })).toThrow(MoneyError);
-    expect(() => splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: -1, deliveryFeeKobo: 0, platformFeeBps: 200 })).toThrow(MoneyError);
-    expect(() => splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 1, deliveryFeeKobo: 0.5, platformFeeBps: 200 })).toThrow(MoneyError);
+    expect(() => splitOrderMoney({ itemsBaseKobo: 0, itemsMarginKobo: 0, deliveryFeeKobo: 0, platformFeeBps: 1_000 })).toThrow(MoneyError);
+    expect(() => splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: -1, deliveryFeeKobo: 0, platformFeeBps: 1_000 })).toThrow(MoneyError);
+    expect(() => splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 1, deliveryFeeKobo: 0.5, platformFeeBps: 1_000 })).toThrow(MoneyError);
     expect(() => splitOrderMoney({ itemsBaseKobo: 100, itemsMarginKobo: 1, deliveryFeeKobo: 0, platformFeeBps: 10_001 })).toThrow(MoneyError);
   });
 });

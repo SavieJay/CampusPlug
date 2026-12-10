@@ -21,8 +21,6 @@ export type ProductFormValues = {
   description: string;
   categoryId: string;
   basePrice: string;
-  marginMin: string;
-  marginMax: string;
   allowPayOnDelivery: boolean;
   hasOptions: boolean;
   variants: VariantRow[];
@@ -106,8 +104,6 @@ export function ProductForm({
       description: v.description,
       categoryId: v.categoryId,
       basePrice: v.basePrice,
-      marginMin: v.marginMin,
-      marginMax: v.marginMax,
       allowPayOnDelivery: v.allowPayOnDelivery,
       variants: variantsPayload(),
     };
@@ -308,9 +304,13 @@ export function ProductForm({
 
       <Card className="space-y-4">
         <h2 className="font-bold">Price and stock</h2>
-        <Field label="Your price (₦)" htmlFor={fid("basePrice")} error={err("basePrice")} hint="What you get for each item. Resellers add their profit on top.">
+        <Field label="Your price (₦)" htmlFor={fid("basePrice")} error={err("basePrice")} hint="What you get for each item.">
           <Input id={fid("basePrice")} inputMode="decimal" value={v.basePrice} onChange={(e) => set("basePrice", e.target.value)} aria-invalid={!!err("basePrice")} placeholder="e.g. 2500" />
         </Field>
+        <p className="rounded-xl bg-stone-50 p-3 text-sm text-stone-700 ring-1 ring-stone-200">
+          Resellers add their own profit on top. Buyers never see your price, and you always get it in full.
+          {examplePrice && ` If a reseller adds ₦300, the buyer pays ${examplePrice} and you get ${formatNaira(basePriceKobo!)}.`}
+        </p>
 
         <label className="flex items-start gap-3">
           <input
@@ -378,24 +378,6 @@ export function ProductForm({
             )}
           </fieldset>
         )}
-      </Card>
-
-      <Card className="space-y-4">
-        <div>
-          <h2 className="font-bold">Reseller profit limits</h2>
-          <p className="text-sm text-stone-600">
-            Resellers choose their own profit per item, within your limits.
-            {examplePrice && ` If a reseller adds ₦300, the buyer pays ${examplePrice} and you still get ${formatNaira(basePriceKobo!)}.`}
-          </p>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Smallest (₦)" htmlFor={fid("marginMin")} error={err("marginMin")}>
-            <Input id={fid("marginMin")} inputMode="decimal" value={v.marginMin} onChange={(e) => set("marginMin", e.target.value)} placeholder="0" aria-invalid={!!err("marginMin")} />
-          </Field>
-          <Field label="Largest (₦)" htmlFor={fid("marginMax")} error={err("marginMax")} hint="Blank = no limit">
-            <Input id={fid("marginMax")} inputMode="decimal" value={v.marginMax} onChange={(e) => set("marginMax", e.target.value)} aria-invalid={!!err("marginMax")} />
-          </Field>
-        </div>
       </Card>
 
       <Card>

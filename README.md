@@ -14,7 +14,7 @@ It's a mobile-first installable web app (PWA), built for 360px screens and 3G co
 | Milestone | State |
 |---|---|
 | 1. Foundation: schema, seed, phone-OTP auth, roles, PWA shell | ✅ done |
-| 2. Supplier side: products, photos, variants, stock, margin limits, delivery fees | ✅ done |
+| 2. Supplier side: products, photos, variants, stock, delivery fees | ✅ done |
 | 3. Reseller side | next |
 | 4. Checkout & payments · 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
 
@@ -23,14 +23,14 @@ What works today:
 - **Everyone:** sign-up and sign-in with a phone OTP (mock SMS); onboarding with NDPA consent; English/Pidgin
   switch; account deletion; privacy notice and prohibited-items pages; install as an app; offline page.
 - **Suppliers:** add products from a phone with up to 6 photos (shrunk to WebP on the phone, re-checked and
-  re-encoded on the server, location data stripped); options with their own stock and price; reseller profit
-  limits; a pay-on-delivery switch per product; drafts, publish, pause, delete; listings that look prohibited go
+  re-encoded on the server, location data stripped); options with their own stock and price; a
+  pay-on-delivery switch per product; drafts, publish, pause, delete; listings that look prohibited go
   to review instead of going live. Suppliers set their own delivery fees per campus (pickup point, hostel
   delivery, other campuses).
 - **Resellers:** a public storefront at `/s/<slug>` with a WhatsApp share button, showing take-home profit after
-  CampusPlug's 2% fee.
+  CampusPlug's 10% fee. Resellers set any profit they like.
 
-Fees: CampusPlug takes 2% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
+Fees: CampusPlug takes 10% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
 supplier arranges delivery and receives the delivery fee. See [`docs/PLAN.md`](docs/PLAN.md) §3.
 
 ## Stack

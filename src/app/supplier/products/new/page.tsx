@@ -26,8 +26,6 @@ export default async function NewProductPage() {
           description: "",
           categoryId: "",
           basePrice: "",
-          marginMin: "",
-          marginMax: "",
           allowPayOnDelivery: false,
           hasOptions: false,
           variants: [],

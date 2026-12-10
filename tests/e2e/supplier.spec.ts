@@ -30,9 +30,8 @@ test.describe("Milestone 2: supplier side", () => {
     await page.getByLabel("Category").selectOption({ label: "Snacks & Drinks" });
     await page.getByLabel("Description").fill("Crunchy, lightly salted plantain chips. Fresh every week.");
     await page.getByLabel("Your price (₦)").fill("2500");
-    await expect(page.getByText(/buyer pays ₦2,800 and you still get ₦2,500/)).toBeVisible();
+    await expect(page.getByText(/buyer pays ₦2,800 and you get ₦2,500/)).toBeVisible();
     await page.getByLabel("How many do you have?").fill("40");
-    await page.getByLabel("Smallest (₦)").fill("100");
     await page.getByLabel(/allow pay on delivery/i).check();
     await expectNoHorizontalScroll(page);
 

@@ -7,8 +7,6 @@ const valid: ProductInput = {
   description: "Crunchy, lightly salted, made fresh every week.",
   categoryId: "cat_1",
   basePrice: "2,500",
-  marginMin: "100",
-  marginMax: "",
   allowPayOnDelivery: true,
   variants: [{ label: "Default", stock: 40 }],
 };
@@ -23,8 +21,6 @@ describe("product input", () => {
   it("parses naira strings to kobo and fills defaults", () => {
     const p = productInputSchema.parse(valid);
     expect(p.basePrice).toBe(250_000);
-    expect(p.marginMin).toBe(10_000);
-    expect(p.marginMax).toBeNull();
     expect(p.variants[0]).toMatchObject({ label: "Default", stock: 40, price: null, isActive: true });
   });
 
@@ -40,9 +36,10 @@ describe("product input", () => {
     expect(fieldErrors({ ...valid, basePrice: "1500.555" })).toEqual({ basePrice: "Enter an amount in naira, e.g. 1500" });
   });
 
-  it("requires the maximum profit to be at least the minimum", () => {
-    expect(fieldErrors({ ...valid, marginMin: "500", marginMax: "200" })).toEqual({ marginMax: "Must be at least the minimum profit" });
-    expect(productInputSchema.parse({ ...valid, marginMin: "200", marginMax: "200" }).marginMax).toBe(20_000);
+  it("has no supplier profit limits: old clients' limit fields are ignored, not stored", () => {
+    const p = productInputSchema.parse({ ...valid, marginMin: "500", marginMax: "200" });
+    expect(p).not.toHaveProperty("marginMin");
+    expect(p).not.toHaveProperty("marginMax");
   });
 
   it("checks options: unique names, whole-number stock, at least one available", () => {

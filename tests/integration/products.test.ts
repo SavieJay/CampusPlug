@@ -52,8 +52,6 @@ async function input(overrides: Partial<ProductInput> = {}): Promise<ProductInpu
     description: "Fresh zobo with ginger and pineapple. Chilled on request.",
     categoryId: category.id,
     basePrice: "3000",
-    marginMin: "200",
-    marginMax: "1000",
     allowPayOnDelivery: true,
     variants: [{ label: "Default", stock: 12 }],
     ...overrides,
@@ -69,7 +67,7 @@ describe("creating and editing products", () => {
     const created = await createProduct(db, supplier, await input());
     expect(created.status).toBe("DRAFT");
     const p = await db.product.findUniqueOrThrow({ where: { id: created.id }, include: { variants: true } });
-    expect(p).toMatchObject({ campusId: supplier.campusId, basePriceKobo: 300_000, marginMinKobo: 20_000, marginMaxKobo: 100_000, allowPayOnDelivery: true });
+    expect(p).toMatchObject({ campusId: supplier.campusId, basePriceKobo: 300_000, allowPayOnDelivery: true });
     expect(p.variants).toHaveLength(1);
     expect(p.variants[0]).toMatchObject({ label: "Default", stock: 12, priceOverrideKobo: null });
   });

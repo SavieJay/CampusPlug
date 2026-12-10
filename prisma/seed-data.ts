@@ -164,8 +164,6 @@ export type DemoProduct = {
   category: string;
   description: string;
   basePriceKobo: number;
-  marginMinKobo: number;
-  marginMaxKobo: number | null;
   /** [label, options, stock, priceOverrideKobo?] */
   variants: [string, Record<string, string>, number, number?][];
   colour: string;
@@ -180,8 +178,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "provisions",
     description: "Carton of 40 × 70g packs. Sealed, long expiry date. Perfect for hostel stock-up before exams.",
     basePriceKobo: 1_150_000,
-    marginMinKobo: 20_000,
-    marginMaxKobo: 200_000,
     variants: [["Default", {}, 25]],
     colour: "#f39b12",
   },
@@ -192,8 +188,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "provisions",
     description: "500g refill pack. Mix with milk or water for breakfast or late-night reading.",
     basePriceKobo: 420_000,
-    marginMinKobo: 10_000,
-    marginMaxKobo: 80_000,
     variants: [["Default", {}, 40]],
     colour: "#6b3e1f",
   },
@@ -205,8 +199,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "snacks-drinks",
     description: "Crunchy plantain chips, 10 small packs. Made fresh in Lagos.",
     basePriceKobo: 250_000,
-    marginMinKobo: 5_000,
-    marginMaxKobo: 60_000,
     variants: [
       ["Sweet", { flavour: "Sweet" }, 40],
       ["Salted", { flavour: "Salted" }, 30],
@@ -221,8 +213,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "snacks-drinks",
     description: "Chilled hibiscus drink with ginger and pineapple. Keep refrigerated.",
     basePriceKobo: 300_000,
-    marginMinKobo: 10_000,
-    marginMaxKobo: 90_000,
     variants: [["Default", {}, 2]],
     colour: "#8c1c3a",
   },
@@ -233,8 +223,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "fashion-thrift",
     description: "Grade A thrift denim, washed and ironed. Check the size before ordering.",
     basePriceKobo: 600_000,
-    marginMinKobo: 50_000,
-    marginMaxKobo: 300_000,
     variants: [
       ["Waist 30", { waist: "30" }, 2],
       ["Waist 32", { waist: "32" }, 3],
@@ -250,8 +238,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "fashion-thrift",
     description: "Warm cotton hoodies for harmattan mornings. One of a kind.",
     basePriceKobo: 750_000,
-    marginMinKobo: 50_000,
-    marginMaxKobo: 350_000,
     variants: [
       ["M · Black", { size: "M", colour: "Black" }, 1],
       ["L · Grey", { size: "L", colour: "Grey" }, 2],
@@ -266,8 +252,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "beauty-skincare",
     description: "Pure, unrefined shea butter from northern Nigeria. For skin and hair.",
     basePriceKobo: 200_000,
-    marginMinKobo: 10_000,
-    marginMaxKobo: 100_000,
     variants: [["Default", {}, 30]],
     colour: "#d9c39a",
   },
@@ -278,8 +262,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "phones-gadgets",
     description: "Charges a phone about 4 times. Two USB ports and USB-C. 6-month seller warranty.",
     basePriceKobo: 1_800_000,
-    marginMinKobo: 50_000,
-    marginMaxKobo: 400_000,
     variants: [
       ["Black", { colour: "Black" }, 10],
       ["White", { colour: "White" }, 6],
@@ -293,8 +275,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "phones-gadgets",
     description: "25W wall charger with a 1m USB-C cable.",
     basePriceKobo: 650_000,
-    marginMinKobo: 30_000,
-    marginMaxKobo: 200_000,
     variants: [["Default", {}, 15]],
     colour: "#4a5568",
   },
@@ -305,8 +285,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: "hostel-essentials",
     description: "Bright LED desk lamp, up to 8 hours per charge. Lifesaver when there's no light.",
     basePriceKobo: 550_000,
-    marginMinKobo: 30_000,
-    marginMaxKobo: 200_000,
     variants: [["Default", {}, 12]],
     colour: "#0b8050",
   },

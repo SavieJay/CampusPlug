@@ -119,8 +119,6 @@ export async function seedDemo(db: Db) {
         title: p.title,
         description: p.description,
         basePriceKobo: p.basePriceKobo,
-        marginMinKobo: p.marginMinKobo,
-        marginMaxKobo: p.marginMaxKobo,
         allowPayOnDelivery: p.allowPayOnDelivery ?? false,
         status: "ACTIVE",
         images: { create: [{ storageKey: `seed/${p.slug}.webp`, url: `/seed/${p.slug}.webp`, width: 600, height: 600, bytes: 0, alt: p.title }] },

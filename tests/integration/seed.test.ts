@@ -54,8 +54,8 @@ describe("seed", () => {
 
     const reseller = await db.user.findUniqueOrThrow({ where: { phone: "+2348000000005" } });
     const overview = await resellerOverview(db, reseller.id);
-    // ₦500 margin less the 2% platform fee.
-    expect(overview?.store?.items.find((i) => i.code === "NDL4KC")?.profitKobo).toBe(49_000);
-    expect(overview?.platformFeeBps).toBe(200);
+    // ₦500 margin less the 10% platform fee.
+    expect(overview?.store?.items.find((i) => i.code === "NDL4KC")?.profitKobo).toBe(45_000);
+    expect(overview?.platformFeeBps).toBe(1_000);
   });
 });

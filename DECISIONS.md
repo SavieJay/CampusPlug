@@ -98,13 +98,12 @@ real client. M7's security review adds a global hourly SMS budget as a final bac
 
 ## Owner decisions, 9 Dec 2026 (after the plan review)
 
-### D19. Fees: 2% of the reseller margin; suppliers pay only for boosts
+### D19. Fees: 2% of the reseller margin; suppliers pay only for boosts (rate superseded by D31: now 10%)
 The owner set the fee structure: 2% from resellers, plus optional paid boosts for suppliers. Implemented as
 `PlatformConfig.platformFeeBps = 200` applied to the order's total reseller margin (rounded half-up once), which
 keeps the brief's "percentage of the reseller's margin" model. The per-order supplier flat fee is removed
 (column dropped). The migration resets the rate from the old 10% default to 2% only if nobody had changed it.
-If "2% from resellers" was meant as 2% of the selling price, that's a one-function change plus a rule for margins
-below 2% of the price (open question 3).
+The owner later confirmed the fee is a percentage of the reseller's profit, and set it to 10% (D31).
 
 ### D20. The supplier arranges delivery and receives the delivery fee
 Owner decision. Every delivery method is the supplier's job: drop-off at a pickup point, delivery to the buyer's
@@ -121,7 +120,7 @@ hostel or department, or supplier-arranged delivery to another campus. So:
 ### D21. Pay on delivery
 Owner decision: allowed when the supplier enables it on the product, and the order is ₦10,000 or less or the
 buyer's phone has 3+ completed orders. The supplier collects the cash and keeps base + delivery; on completion
-the margin is debited from the supplier's balance and credited to the reseller (minus 2%) and the platform
+the margin is debited from the supplier's balance and credited to the reseller (minus the platform fee) and the platform
 (`POD_SETTLED`). Supplier balances may go negative. Default added on top: pay on delivery stops for a supplier
 whose balance would fall below −₦20,000 counting open pay-on-delivery orders (`podMaxSupplierDebtKobo`), and payouts
 pause while a balance is negative. Without a limit, a supplier could collect cash on many orders and never cover
@@ -193,3 +192,22 @@ selectors, which skip hidden pages.
 ### D30. Product APIs check ownership in the query
 Every product, photo and status operation loads the product with `supplierId` from the session in the `WHERE`
 clause. Another supplier's product id returns 404, never 403, so ids can't be probed.
+
+## Owner decisions, 10 Dec 2026
+
+### D31. The platform fee is 10% of the reseller's profit
+Owner decision, replacing the 2% of D19. The fee is still a percentage of the reseller's margin (not of the
+selling price), applied once to the order's total margin and rounded half-up to the kobo. It stays an
+admin-editable setting (`PlatformConfig.platformFeeBps = 1000`). Migration
+`20261210120000_fee_10pct_uncapped_margin` changes the default and moves an existing 2% row to 10%, leaving any
+other admin-chosen rate alone. Worked example: on a ₦300 margin the reseller keeps ₦270 and the platform ₦30.
+
+### D32. Resellers set any profit; suppliers no longer limit it
+Owner decision. The brief had suppliers set a minimum and maximum reseller margin per product; these are removed
+(`Product.marginMinKobo`/`marginMaxKobo` and their CHECK constraint are dropped, and the fields are gone from the
+product form). A reseller's profit can be any amount from ₦0 up, fixed or as a percentage (the old 1000% cap on
+percentages is gone too). The one remaining ceiling is the platform's maximum order total
+(`PlatformConfig.maxOrderKobo`, ₦500,000 by default): a single item's selling price can't exceed it
+(`checkResellerMargin` in `src/server/money/pricing.ts`). That cap keeps amounts inside the database's integer range
+and limits fraud exposure; admins can raise it. Suppliers' product form now explains that resellers add their own
+profit on top and that the supplier always gets their own price in full.

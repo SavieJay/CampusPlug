@@ -7,7 +7,6 @@ import { applyBps, assertKobo, assertNonNegativeKobo, MoneyError, sumKobo, type 
  */
 
 export type MarginSetting = { type: "FIXED" | "PERCENT"; value: number };
-export type MarginLimits = { minKobo: Kobo; maxKobo: Kobo | null };
 
 /** Reseller margin per unit in kobo. PERCENT values are bps of the base price, rounded half-up. */
 export function unitMarginKobo(unitBaseKobo: Kobo, margin: MarginSetting): Kobo {
@@ -15,18 +14,23 @@ export function unitMarginKobo(unitBaseKobo: Kobo, margin: MarginSetting): Kobo 
   if (unitBaseKobo <= 0) throw new MoneyError("base price must be positive");
   if (!Number.isSafeInteger(margin.value) || margin.value < 0) throw new MoneyError("margin must be a non-negative integer");
   if (margin.type === "FIXED") return margin.value;
-  if (margin.value > 100_000) throw new MoneyError("percentage margin is capped at 1000%");
   // applyBps only takes 0–10000 bps; split larger percentages into whole multiples + remainder.
   const whole = Math.floor(margin.value / 10_000);
   return sumKobo(unitBaseKobo * whole, applyBps(unitBaseKobo, margin.value % 10_000));
 }
 
-export type MarginCheck = { ok: true } | { ok: false; reason: "below_min" | "above_max"; limitKobo: Kobo };
+export type MarginCheck = { ok: true } | { ok: false; reason: "over_max_order"; maxMarginKobo: Kobo };
 
-export function checkMarginLimits(marginKobo: Kobo, limits: MarginLimits): MarginCheck {
-  if (marginKobo < limits.minKobo) return { ok: false, reason: "below_min", limitKobo: limits.minKobo };
-  if (limits.maxKobo !== null && marginKobo > limits.maxKobo) return { ok: false, reason: "above_max", limitKobo: limits.maxKobo };
-  return { ok: true };
+/**
+ * Resellers set any profit they like, from ₦0 up (DECISIONS D32); suppliers don't limit it. The only
+ * ceiling is the platform's maximum order total (`PlatformConfig.maxOrderKobo`), which one item's
+ * selling price can't exceed.
+ */
+export function checkResellerMargin(unitBaseKobo: Kobo, marginKobo: Kobo, maxOrderKobo: Kobo): MarginCheck {
+  assertKobo(unitBaseKobo, "base price");
+  assertNonNegativeKobo(marginKobo, "margin");
+  const maxMarginKobo = Math.max(0, maxOrderKobo - unitBaseKobo);
+  return marginKobo <= maxMarginKobo ? { ok: true } : { ok: false, reason: "over_max_order", maxMarginKobo };
 }
 
 export function unitSellingPriceKobo(unitBaseKobo: Kobo, margin: MarginSetting): Kobo {
@@ -39,7 +43,7 @@ export type OrderMoney = {
   itemsMarginKobo: Kobo;
   deliveryFeeKobo: Kobo;
   totalKobo: Kobo;
-  /** Platform's cut: `platformFeeBps` of the reseller margin. */
+  /** Platform's cut: `platformFeeBps` (10% by default) of the reseller margin. */
   platformFeeKobo: Kobo;
   resellerEarningsKobo: Kobo;
   /** The supplier arranges delivery, so they earn the base price plus the delivery fee. */

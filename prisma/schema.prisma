@@ -523,11 +523,8 @@ model Product {
   title              String
   slug               String
   description        String
-  /// Default unit base price. A variant may override it.
+  /// Default unit base price. A variant may override it. Resellers add any profit on top (DECISIONS D32).
   basePriceKobo      Int
-  /// Supplier's limits on the reseller margin per unit, in kobo, applied however the margin is set.
-  marginMinKobo      Int           @default(0)
-  marginMaxKobo      Int?
   status             ProductStatus @default(DRAFT)
   allowPayOnDelivery Boolean       @default(false)
   createdAt          DateTime      @default(now())
@@ -674,7 +671,7 @@ model Order {
   platformFeeKobo      Int
   supplierEarningsKobo Int
   resellerEarningsKobo Int
-  /// Fee settings in force at checkout, e.g. {"platformFeeBps":200}
+  /// Fee settings in force at checkout, e.g. {"platformFeeBps":1000}
   feeSnapshot          Json
   refundedKobo         Int  @default(0)
 
@@ -1044,8 +1041,8 @@ model AuditLog {
 /// Single-row table (id = 1) of platform settings editable by admins.
 model PlatformConfig {
   id                     Int      @id @default(1)
-  /// Platform's cut of the reseller margin (200 bps = 2%). The only per-order platform fee.
-  platformFeeBps         Int      @default(200)
+  /// Platform's cut of the reseller margin (1000 bps = 10%). The only per-order platform fee.
+  platformFeeBps         Int      @default(1000)
   minPayoutKobo          Int      @default(100000)
   autoCompleteHours      Int      @default(48)
   disputeWindowHours     Int      @default(48)
