@@ -43,6 +43,7 @@ async function orderableItem(db: DbLike, slug: string, code: string) {
           name: true,
           isPaused: true,
           pauseMessage: true,
+          suspendedAt: true,
           campusId: true,
           resellerId: true,
           reseller: { select: { user: { select: { status: true } } } },
@@ -63,7 +64,7 @@ async function orderableItem(db: DbLike, slug: string, code: string) {
       },
     },
   });
-  if (!item || item.storefront.slug !== slug || item.storefront.reseller.user.status !== "ACTIVE") return null;
+  if (!item || item.storefront.slug !== slug || item.storefront.suspendedAt || item.storefront.reseller.user.status !== "ACTIVE") return null;
   const p = item.product;
   const live = item.isActive && p.status === "ACTIVE" && !p.supplier.isPaused && p.supplier.user.status === "ACTIVE";
   return live ? item : null;

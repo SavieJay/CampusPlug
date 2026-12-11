@@ -1,3 +1,4 @@
+import { ratingSummary, supplierBadges, type Badge, type RatingSummary } from "@/lib/badges";
 import type { Prisma } from "@/generated/prisma/client";
 import type { Kobo } from "@/lib/money";
 import { optionBaseKobo } from "@/lib/pricing";
@@ -126,7 +127,7 @@ function cardSelect(storefrontId: string) {
     basePriceKobo: true,
     allowPayOnDelivery: true,
     category: { select: { name: true } },
-    supplier: { select: { businessName: true, campus: { select: { shortName: true } } } },
+    supplier: { select: { businessName: true, kycStatus: true, ratingSum: true, ratingCount: true, campus: { select: { shortName: true } } } },
     images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true } },
     variants: { where: { isActive: true }, select: { priceOverrideKobo: true, stock: true } },
     storefrontItems: { where: { storefrontId, isActive: true }, select: { id: true } },
@@ -146,6 +147,9 @@ export type CatalogueCard = {
   category: string;
   supplierName: string;
   supplierCampus: string | null;
+  /** Trust signals for the reseller choosing what to sell (D62). */
+  supplierBadges: Badge[];
+  supplierRating: RatingSummary;
   payOnDelivery: boolean;
   inMyStore: boolean;
 };
@@ -163,6 +167,8 @@ function toCard(p: CardRow): CatalogueCard {
     category: p.category.name,
     supplierName: p.supplier.businessName,
     supplierCampus: p.supplier.campus?.shortName ?? null,
+    supplierBadges: supplierBadges(p.supplier),
+    supplierRating: ratingSummary(p.supplier.ratingSum, p.supplier.ratingCount),
     payOnDelivery: p.allowPayOnDelivery,
     inMyStore: p.storefrontItems.length > 0,
   };

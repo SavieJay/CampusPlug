@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BADGE_LABEL } from "@/lib/badges";
 import Link from "next/link";
 import { ProductPhoto } from "@/components/ProductPhoto";
 import { ResellerTabs } from "@/components/reseller/ResellerTabs";
@@ -137,9 +138,15 @@ export default async function CataloguePage({ searchParams }: PageProps<"/resell
                     <p className="truncate text-xs text-stone-500">
                       {p.supplierName}
                       {p.supplierCampus ? ` · ${p.supplierCampus}` : ""}
+                      {p.supplierRating ? ` · ★ ${p.supplierRating.average.toFixed(1)} (${p.supplierRating.count})` : ""}
                     </p>
-                    {(p.inMyStore || p.payOnDelivery) && (
+                    {(p.inMyStore || p.payOnDelivery || p.supplierBadges.length > 0) && (
                       <div className="flex flex-wrap gap-1 pt-1">
+                        {p.supplierBadges.map((b) => (
+                          <Badge key={b} tone="accent">
+                            {BADGE_LABEL[b]}
+                          </Badge>
+                        ))}
                         {p.inMyStore && <Badge tone="brand">In your store</Badge>}
                         {p.payOnDelivery && <Badge>Pay on delivery</Badge>}
                       </div>

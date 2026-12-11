@@ -108,6 +108,10 @@ export async function seedDemo(db: Db) {
     const existing = await db.product.findUnique({ where: { supplierId_slug: { supplierId, slug: p.slug } } });
     if (existing) {
       products.set(p.slug, existing.id);
+      // Re-seeding tops demo stock back up (orders placed while trying the app, or by e2e runs, use it up).
+      for (const [label, , stock] of p.variants) {
+        await db.productVariant.updateMany({ where: { productId: existing.id, label, stock: { lt: stock } }, data: { stock } });
+      }
       continue;
     }
     const created = await db.product.create({

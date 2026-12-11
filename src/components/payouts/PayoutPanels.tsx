@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatNaira, koboToNairaInput, type Kobo } from "@/lib/money";
@@ -108,7 +109,14 @@ export function WithdrawCard(props: {
       )}
       {result && <Alert tone="success">{result}</Alert>}
       {props.blocked && props.blocked !== "too_low" ? (
-        <p className="text-sm text-stone-600">{BLOCKED_TEXT[props.blocked]}</p>
+        <p className="text-sm text-stone-600">
+          {BLOCKED_TEXT[props.blocked]}{" "}
+          {props.blocked === "kyc" && (
+            <Link href="/supplier/verify" className="font-semibold text-brand-700 underline">
+              Verify now
+            </Link>
+          )}
+        </p>
       ) : props.blocked === "too_low" ? (
         !owes && <p className="text-sm text-stone-600">You can withdraw once you have {formatNaira(props.minPayoutKobo)} or more.</p>
       ) : (

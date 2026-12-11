@@ -28,6 +28,7 @@ export type PostInput = {
   orderId?: string | null;
   paymentId?: string | null;
   boostId?: string | null;
+  refundId?: string | null;
   lines: LedgerLine[];
 };
 
@@ -64,6 +65,7 @@ export async function postLedger(db: DbLike, input: PostInput): Promise<{ id: st
       orderId: input.orderId ?? null,
       paymentId: input.paymentId ?? null,
       boostId: input.boostId ?? null,
+      refundId: input.refundId ?? null,
       entries: { create: lines.map((l, i) => ({ accountId: accountIds[i]!, amountKobo: l.amountKobo })) },
     },
     select: { id: true },

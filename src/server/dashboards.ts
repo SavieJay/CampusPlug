@@ -12,11 +12,21 @@ export const LOW_STOCK_THRESHOLD = 3;
 export async function supplierOverview(db: DbLike, userId: string) {
   const profile = await db.supplierProfile.findUnique({
     where: { userId },
-    select: { id: true, businessName: true, kycStatus: true, isPaused: true, campus: { select: { shortName: true } } },
+    select: {
+      id: true,
+      businessName: true,
+      kycStatus: true,
+      isPaused: true,
+      pauseMessage: true,
+      pausedUntil: true,
+      ratingSum: true,
+      ratingCount: true,
+      campus: { select: { shortName: true } },
+    },
   });
   if (!profile) return null;
 
-  const [ordersToFulfil, lowStock, available, pendingPayouts, products, deliveryRates] = await Promise.all([
+  const [ordersToFulfil, lowStock, available, pendingPayouts, products, deliveryRates, takenDown, openDisputes] = await Promise.all([
     db.order.count({ where: { supplierId: profile.id, status: { in: SUPPLIER_TODO_STATUSES } } }),
     db.productVariant.count({
       where: { isActive: true, stock: { lte: LOW_STOCK_THRESHOLD }, product: { supplierId: profile.id, status: "ACTIVE" } },
@@ -29,10 +39,20 @@ export async function supplierOverview(db: DbLike, userId: string) {
       orderBy: { feeKobo: "asc" },
       select: { method: true, feeKobo: true, campus: { select: { shortName: true } } },
     }),
+    // Listings CampusPlug took down or turned away (D63), with the reason.
+    db.product.findMany({
+      where: { supplierId: profile.id, status: "REMOVED", moderationNote: { not: null } },
+      orderBy: { updatedAt: "desc" },
+      take: 5,
+      select: { id: true, title: true, moderationNote: true },
+    }),
+    db.dispute.count({ where: { status: "OPEN", order: { supplierId: profile.id } } }),
   ]);
 
   return {
     profile,
+    takenDown,
+    openDisputes,
     ordersToFulfil,
     lowStock,
     availableKobo: available,
@@ -60,6 +80,8 @@ export async function resellerOverview(db: DbLike, userId: string) {
           name: true,
           tagline: true,
           isPaused: true,
+          suspendedAt: true,
+          suspendedReason: true,
           campusId: true,
           campus: { select: { shortName: true } },
           items: {
@@ -147,20 +169,4 @@ export async function resellerOverview(db: DbLike, userId: string) {
     paidOutKobo: koboFromDb(paidOut._sum.amountKobo),
     ordersCount,
   };
-}
-
-export async function adminOverview(db: DbLike) {
-  const [users, suppliers, resellers, activeProducts, openReports, openDisputes, campuses] = await Promise.all([
-    db.user.count({ where: { status: "ACTIVE" } }),
-    db.supplierProfile.count(),
-    db.resellerProfile.count(),
-    db.product.count({ where: { status: "ACTIVE" } }),
-    db.report.count({ where: { status: "OPEN" } }),
-    db.dispute.count({ where: { status: "OPEN" } }),
-    db.campus.findMany({
-      orderBy: { shortName: "asc" },
-      select: { id: true, shortName: true, name: true, city: true, state: true, isActive: true, _count: { select: { hostels: true, pickupPoints: true, zones: true } } },
-    }),
-  ]);
-  return { users, suppliers, resellers, activeProducts, openReports, openDisputes, campuses };
 }

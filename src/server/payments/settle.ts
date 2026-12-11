@@ -2,6 +2,7 @@ import type { Kobo } from "@/lib/money";
 import { credit, debit, platformAccount, postLedger } from "@/server/ledger/post";
 import type { Db, DbTx } from "@/server/db";
 import type { VerifiedPayment } from "@/server/providers/payments";
+import { recordRefundOwed } from "@/server/refunds/refunds";
 
 /**
  * What happens when a provider confirms money arrived (DECISIONS D46). Always called with the result of
@@ -33,6 +34,7 @@ export async function applyVerifiedPayment(db: Db, paymentId: string, verified: 
         reference: true,
         purpose: true,
         status: true,
+        buyerPhone: true,
         amountKobo: true,
         amountReceivedKobo: true,
         issue: true,
@@ -75,6 +77,7 @@ export async function applyVerifiedPayment(db: Db, paymentId: string, verified: 
         where: { id: payment.id },
         data: { amountReceivedKobo: received, refundDueKobo: { increment: extra }, issue: payment.issue ?? "OVERPAID", lastVerifiedAt: now },
       });
+      await recordRefundOwed(tx, { orderId: order?.id, paymentId: payment.id, buyerPhone: payment.buyerPhone, amountKobo: extra, reason: "overpaid", bumpPayment: false });
       return { kind: "refund_due", reason: "EXTRA", orderId: order?.id ?? null, boostId: boost?.id ?? null, receivedKobo: extra, expectedKobo: 0 };
     }
     const late = payment.status === "ABANDONED";
@@ -109,6 +112,7 @@ export async function applyVerifiedPayment(db: Db, paymentId: string, verified: 
         boostId: boost?.id,
         lines: [debit(platformAccount("BUYER_PAYMENTS"), received), credit(platformAccount("REFUNDS"), received)],
       });
+      await recordRefundOwed(tx, { orderId: order?.id, paymentId: payment.id, buyerPhone: payment.buyerPhone, amountKobo: received, reason: reason === "UNDERPAID" ? "underpaid" : "late", bumpPayment: false });
       if (order?.status === "PENDING_PAYMENT") await cancelOrder(tx, order.id, "underpaid", now);
       if (boost?.status === "PENDING_PAYMENT") await tx.productBoost.update({ where: { id: boost.id }, data: { status: "CANCELLED" } });
       return { kind: "refund_due", reason, orderId: order?.id ?? null, boostId: boost?.id ?? null, receivedKobo: received, expectedKobo: payment.amountKobo };
@@ -179,6 +183,7 @@ export async function applyVerifiedPayment(db: Db, paymentId: string, verified: 
       where: { id: payment.id },
       data: { ...common, status: "SUCCEEDED", refundDueKobo: excess, issue: excess > 0 ? "OVERPAID" : null },
     });
+    await recordRefundOwed(tx, { orderId: order?.id, paymentId: payment.id, buyerPhone: payment.buyerPhone, amountKobo: excess, reason: "overpaid", bumpPayment: false });
     return { kind: "paid", orderId: order?.id ?? null, boostId: boost?.id ?? null, late, refundDueKobo: excess };
   });
 }

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { RunnerApply } from "@/components/RunnerApply";
 import { Alert, Card, PageTitle } from "@/components/ui";
 import { requireUser } from "@/server/auth/current";
 import { hasRole } from "@/server/auth/rbac";
+import { db } from "@/server/db";
 import { getT } from "@/server/i18n";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -11,7 +13,11 @@ const ROLE_LABEL = { supplier: "a supplier account", reseller: "a reseller store
 
 export default async function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
   const user = await requireUser({ next: "/dashboard" });
-  const [{ t }, params] = await Promise.all([getT(), searchParams]);
+  const [{ t }, params, runner] = await Promise.all([
+    getT(),
+    searchParams,
+    db.runnerProfile.findUnique({ where: { userId: user.id }, select: { isApproved: true } }),
+  ]);
   const need = typeof params.need === "string" && params.need in ROLE_LABEL ? (params.need as keyof typeof ROLE_LABEL) : null;
 
   const tiles: { href: string; title: string; body: string; tone: "brand" | "plain" }[] = [];
@@ -50,6 +56,11 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
             </Link>
           </li>
         ))}
+        {!hasRole(user, "RUNNER") && user.homeCampusId && (
+          <li>
+            <RunnerApply pending={!!runner && !runner.isApproved} />
+          </li>
+        )}
       </ul>
     </div>
   );

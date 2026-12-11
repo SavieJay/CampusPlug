@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { Kobo } from "@/lib/money";
 import { optionBaseKobo, sellingPriceRange, unitSellingPriceKobo, type MarginSetting } from "@/lib/pricing";
+import { ratingSummary, storeBadges } from "@/lib/badges";
 import type { DbLike } from "@/server/db";
 
 /**
@@ -39,8 +40,9 @@ export async function publicStorefront(db: DbLike, slug: string) {
       tagline: true,
       isPaused: true,
       pauseMessage: true,
+      suspendedAt: true,
       campus: { select: { shortName: true } },
-      reseller: { select: { user: { select: { status: true } } } },
+      reseller: { select: { ratingSum: true, ratingCount: true, user: { select: { status: true, isVerifiedStudent: true } } } },
       items: {
         where: visibleItem,
         orderBy: [{ position: "asc" }, { createdAt: "desc" }],
@@ -60,7 +62,8 @@ export async function publicStorefront(db: DbLike, slug: string) {
       },
     },
   });
-  if (!store || store.reseller.user.status !== "ACTIVE") return null;
+  // A store an admin took down (D63) is gone for buyers, like one whose account isn't active.
+  if (!store || store.suspendedAt || store.reseller.user.status !== "ACTIVE") return null;
   const items = store.items.map((i) => ({
     code: i.code,
     title: i.product.title,
@@ -74,6 +77,8 @@ export async function publicStorefront(db: DbLike, slug: string) {
     isPaused: store.isPaused,
     pauseMessage: store.pauseMessage,
     campus: store.campus?.shortName ?? null,
+    badges: storeBadges({ isVerifiedStudent: store.reseller.user.isVerifiedStudent, ratingSum: store.reseller.ratingSum, ratingCount: store.reseller.ratingCount }),
+    rating: ratingSummary(store.reseller.ratingSum, store.reseller.ratingCount),
     // Sold-out products go last; otherwise the reseller's order.
     items: [...items.filter((i) => !i.soldOut), ...items.filter((i) => i.soldOut)],
   };
@@ -100,6 +105,7 @@ export async function publicProduct(db: DbLike, slug: string, code: string) {
           name: true,
           isPaused: true,
           pauseMessage: true,
+          suspendedAt: true,
           campusId: true,
           campus: { select: { shortName: true, name: true } },
           reseller: { select: { user: { select: { status: true } } } },
@@ -129,7 +135,7 @@ export async function publicProduct(db: DbLike, slug: string, code: string) {
       },
     },
   });
-  if (!item || item.storefront.slug !== slug || item.storefront.reseller.user.status !== "ACTIVE") return null;
+  if (!item || item.storefront.slug !== slug || item.storefront.suspendedAt || item.storefront.reseller.user.status !== "ACTIVE") return null;
 
   const { storefront: s, product: p } = item;
   const store = { slug: s.slug, name: s.name, isPaused: s.isPaused, pauseMessage: s.pauseMessage, campus: s.campus?.shortName ?? null, campusName: s.campus?.name ?? null };

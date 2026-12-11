@@ -3,6 +3,9 @@ import { ORDER_STATUS_LABEL } from "@/lib/order-quote";
 import { DELIVERY_METHOD_LABEL } from "@/server/catalogue/delivery-rates";
 import type { DbLike } from "@/server/db";
 import { CANCEL_REASON_TEXT } from "@/server/payments/settle";
+import { refundsForOrder } from "@/server/refunds/refunds";
+import { disputeDeadline, DISPUTE_REASON_LABEL, DISPUTE_STATUS_LABEL } from "@/server/trust/disputes";
+import { ratingState } from "@/server/trust/ratings";
 import { CANCEL_TEXT, currentDeliveryCode } from "./fulfilment";
 
 /** Tracking tokens are random base64url strings (`randomToken(24)` gives 32 characters). */
@@ -12,7 +15,7 @@ export const TRACKING_TOKEN = /^[A-Za-z0-9_-]{20,64}$/;
  * The buyer's view of an order, reached by its secret tracking link (D44). Holding the link is enough
  * to read it, like a receipt; it never shows the supplier, their price or the reseller's margin.
  */
-export async function orderForTracking(db: DbLike, token: string, secret: string) {
+export async function orderForTracking(db: DbLike, token: string, secret: string, now = new Date()) {
   if (!TRACKING_TOKEN.test(token)) return null;
   const o = await db.order.findUnique({
     where: { trackingToken: token },
@@ -21,6 +24,7 @@ export async function orderForTracking(db: DbLike, token: string, secret: string
       code: true,
       status: true,
       buyerName: true,
+      buyerPhone: true,
       paymentMethod: true,
       deliveryMethod: true,
       deliveryNote: true,
@@ -33,6 +37,10 @@ export async function orderForTracking(db: DbLike, token: string, secret: string
       refundedKobo: true,
       createdAt: true,
       paidAt: true,
+      deliveredAt: true,
+      completedAt: true,
+      runnerId: true,
+      dispute: { select: { reason: true, details: true, status: true, resolution: true, refundKobo: true, createdAt: true } },
       storefront: { select: { slug: true, name: true } },
       campus: { select: { shortName: true } },
       pickupPoint: { select: { name: true, description: true } },
@@ -58,12 +66,21 @@ export async function orderForTracking(db: DbLike, token: string, secret: string
     },
   });
   if (!o) return null;
+  const [config, refunds, rating] = await Promise.all([
+    db.platformConfig.findUniqueOrThrow({ where: { id: 1 }, select: { disputeWindowHours: true } }),
+    refundsForOrder(db, o.id),
+    ratingState(db, o, now),
+  ]);
+  const deadline = o.status === "DELIVERED" ? disputeDeadline(o.deliveredAt, config.disputeWindowHours) : null;
+  const flow = { deliveryMethod: o.deliveryMethod, paymentMethod: o.paymentMethod };
   return {
     id: o.id,
     code: o.code,
     status: o.status,
     statusLabel: ORDER_STATUS_LABEL[o.status],
     buyerName: o.buyerName,
+    /** For "we'll text a code to your phone ending 1234": never the whole number. */
+    phoneLast4: o.buyerPhone.slice(-4),
     createdAt: o.createdAt,
     paidAt: o.paidAt,
     store: o.storefront,
@@ -84,7 +101,17 @@ export async function orderForTracking(db: DbLike, token: string, secret: string
     refundedKobo: o.refundedKobo,
     // Shown until the order is handed over, so the buyer can read it out (D52).
     deliveryCode: ["SUPPLIER_ACCEPTED", "PACKED", "OUT_FOR_DELIVERY", "READY_FOR_PICKUP"].includes(o.status) ? currentDeliveryCode(secret, o) : null,
-    canConfirm: availableActions(o.status as FlowStatus, "buyer", { deliveryMethod: o.deliveryMethod, paymentMethod: o.paymentMethod }).includes("buyer_confirm"),
+    canConfirm: availableActions(o.status as FlowStatus, "buyer", flow).includes("buyer_confirm"),
+    /** Until when the buyer can report a problem (D59), while they still can. */
+    disputeUntil: deadline && deadline.getTime() > now.getTime() && !o.dispute ? deadline : null,
+    dispute: o.dispute && {
+      ...o.dispute,
+      reasonLabel: DISPUTE_REASON_LABEL[o.dispute.reason],
+      statusLabel: DISPUTE_STATUS_LABEL[o.dispute.status],
+      canWithdraw: o.dispute.status === "OPEN" && availableActions(o.status as FlowStatus, "buyer", flow).includes("withdraw_dispute"),
+    },
+    refunds,
+    rating,
     payment: o.payment && {
       ...o.payment,
       accountName: o.payment.transferAccountName ?? "CampusPlug",

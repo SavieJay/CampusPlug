@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ProductPhoto } from "@/components/ProductPhoto";
+import { ReportListing } from "@/components/ReportListing";
 import { Alert, Badge, Card } from "@/components/ui";
 import { env } from "@/lib/env";
 import { formatNaira } from "@/lib/money";
@@ -44,6 +45,16 @@ export default async function StorefrontPage({ params }: PageProps<"/s/[slug]">)
         <h1 className="text-2xl font-bold">{store.name}</h1>
         {store.tagline && <p className="mt-1 text-stone-600">{store.tagline}</p>}
         {store.campus && <p className="mt-1 text-sm text-stone-500">{t("store.deliversOn", { campus: store.campus })}</p>}
+        {(store.badges.length > 0 || store.rating) && (
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-stone-700" data-testid="store-trust">
+            {store.badges.map((b) => (
+              <Badge key={b} tone="brand">
+                {t(`badge.${b}`)}
+              </Badge>
+            ))}
+            {store.rating && <span>{t("store.rating", { rating: store.rating.average.toFixed(1), count: String(store.rating.count) })}</span>}
+          </p>
+        )}
       </header>
 
       {store.isPaused && <Alert tone="warning">{store.pauseMessage ?? t("store.paused")}</Alert>}
@@ -84,6 +95,8 @@ export default async function StorefrontPage({ params }: PageProps<"/s/[slug]">)
           ))}
         </ul>
       )}
+
+      <ReportListing store={store.slug} label={t("store.report")} />
     </div>
   );
 }

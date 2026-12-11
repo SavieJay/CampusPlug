@@ -42,6 +42,12 @@ export default async function ResellerPage() {
           </Link>
         </div>
         <ShareButtons url={storeUrl} message={storeShareMessage({ storeName: store.name, url: storeUrl })} label="Share my store" />
+        {store.suspendedAt && (
+          <Alert tone="error">
+            CampusPlug has taken your store down{store.suspendedReason ? `: ${store.suspendedReason}` : ""}. Buyers can&apos;t see it. Contact support if you think this is a
+            mistake.
+          </Alert>
+        )}
         {store.isPaused && (
           <Alert tone="info">
             Your store is paused. Buyers can&apos;t order until you resume it in{" "}

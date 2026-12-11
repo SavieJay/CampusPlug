@@ -167,7 +167,8 @@ test.describe("Milestone 5: fulfilment and payouts", () => {
 
     await buyer.reload();
     await expect(buyer.getByTestId("order-status")).toHaveText("Refunded");
-    await expect(buyer.getByText(`You're owed ${total}`, { exact: false })).toBeVisible();
+    await expect(buyer.getByText(`${total} comes back to you`, { exact: false })).toBeVisible();
+    await expect(buyer.getByTestId("refund-panel").getByRole("button", { name: `Get my ${total} back` })).toBeVisible();
     await expect(buyer.getByText("Sold out of white ones")).toBeVisible();
   });
 });

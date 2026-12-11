@@ -112,7 +112,9 @@ Supplier base ₦1,500 · reseller margin ₦300 · campus delivery ₦200 (set 
 | Payout requested | `RESELLER_BALANCE` 270 | `PAYOUTS_IN_TRANSIT` 270 |
 | Transfer succeeded | `PAYOUTS_IN_TRANSIT` 270 | `BUYER_PAYMENTS` 270 |
 | Transfer failed | `PAYOUTS_IN_TRANSIT` 270 | `RESELLER_BALANCE` 270 (back to available) |
-| Full refund | `ESCROW` 2,000 | `REFUNDS` 2,000, then `REFUNDS` → `BUYER_PAYMENTS` when sent |
+| Full refund | `ESCROW` 2,000 | `REFUNDS` 2,000 |
+| Partial refund of ₦500 after a dispute (D59) | `ESCROW` 2,000 | `SUPPLIER_BALANCE` 1,200 · `RESELLER_BALANCE` 270 · `PLATFORM_REVENUE` 30 · `REFUNDS` 500 |
+| Refund sent to the buyer (D60) | `REFUNDS` 500 | `BUYER_PAYMENTS` 500 |
 | Gateway fee | `GATEWAY_FEES` | `BUYER_PAYMENTS` |
 
 ### Worked example: pay on delivery (D21)
@@ -162,7 +164,8 @@ writing before launch.
   re-queries pending payments.
 - **Edge cases handled explicitly (D46):** underpayment (order cancelled, money refunded), overpayment (order paid,
   excess refunded), transfer after the account expired (refunded unless the order can still be filled), more money
-  on a payment already settled (refunded). Refunds are recorded at once and sent with Milestone 6's refund tooling.
+  on a payment already settled (refunded). Refunds are recorded at once and sent to an account the buyer gives on the
+  tracking page (D60).
 
 ## 5. Order lifecycle
 
@@ -182,7 +185,8 @@ pending_payment ─► paid_escrow ─► supplier_accepted ─► packed ─┬
 - **Delivery code.** The buyer gets a 6-digit code by SMS. At handover they read it out and the supplier or runner
   enters it: that records `delivered` *and* the buyer's confirmation, so the order completes straight away.
 - **No code at handover:** the order sits in `delivered`. The buyer confirms on the tracking page or opens a
-  dispute within 48 h; otherwise it auto-completes.
+  dispute within 48 h; otherwise it auto-completes. A dispute is decided by an admin: release, partial refund
+  (from the supplier's share first) or full refund; the buyer can also withdraw it (D59).
 - Unpaid orders are cancelled when the virtual account expires and their reserved stock is restored.
 - A paid order the supplier doesn't accept within 24 h is refunded; a pay-on-delivery one is cancelled (D53).
   The full table of actions, statuses and who may take each is `src/lib/order-flow.ts` (D51).
@@ -198,7 +202,7 @@ Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS 
 | 3 | **Reseller side** ✅ | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator (any profit, take-home after the 10% fee), "My store", storefront, WhatsApp share, image card. Also a read-only buyer product page per share link (pulled forward from M4, D35) | Done |
 | 4 | **Checkout & payments** ✅ | Variant picker and "Order" on the product page, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Done (D42–D50) |
 | 5 | **Fulfilment & payouts** ✅ | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | Done (D51–D58) |
-| 6 | **Trust & admin** | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Refund ledger tests; admin authorization tests |
+| 6 | **Trust & admin** ✅ | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Done (D59–D66) |
 | 7 | **Polish** | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Lighthouse report committed; security checklist in README |
 
 ## 7. Open questions

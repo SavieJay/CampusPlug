@@ -50,7 +50,9 @@ export function otpMessage(code: string, purpose: OtpPurpose): string {
         ? "to view your order"
         : purpose === "BANK_ACCOUNT"
           ? "to change where your CampusPlug earnings are paid. If you didn't ask for this, ignore it"
-          : "to sign in";
+          : purpose === "REFUND_ACCOUNT"
+            ? "to choose the bank account your CampusPlug refund goes to. If you didn't ask for this, ignore it"
+            : "to sign in";
   return `${code} is your CampusPlug code ${what}. It expires in 10 minutes. Never share it, not even with a seller.`;
 }
 

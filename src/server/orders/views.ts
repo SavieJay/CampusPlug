@@ -77,6 +77,8 @@ export async function supplierOrderDetail(db: Db, supplierId: string, orderId: s
       hostel: { select: { name: true } },
       storefront: { select: { name: true } },
       runner: { select: { id: true, user: { select: { name: true, phone: true } } } },
+      refundedKobo: true,
+      dispute: { select: { reason: true, details: true, status: true, sellerResponse: true, resolution: true, refundKobo: true, createdAt: true } },
       items: { select: { titleSnapshot: true, variantLabel: true, quantity: true, unitBaseKobo: true, imageUrl: true } },
       events: { orderBy: { createdAt: "asc" }, select: { toStatus: true, note: true, createdAt: true } },
     },

@@ -202,3 +202,58 @@ export async function notifyPayout(deps: NotifyDeps, payoutId: string) {
       `CampusPlug: we couldn't send ${formatNaira(p.amountKobo)} to your ${account}. It's back in your balance. Check your bank details and try again.`, `${deps.appUrl}/payouts`);
   }
 }
+
+/** A buyer reported a problem, took it back, or an admin decided it (D59). */
+export async function notifyDispute(deps: NotifyDeps, change: { orderId: string; kind: "opened" | "withdrawn" | "resolved"; refundKobo: number; outcome?: "release" | "partial_refund" | "refund" }) {
+  const o = await orderForText(deps.db, change.orderId);
+  const link = trackingUrl(deps.appUrl, o.trackingToken);
+  const buyer = { phone: o.buyerPhone, userId: o.buyerUserId };
+  const supplier = { phone: o.supplier.user.phone, userId: o.supplier.user.id };
+  const reseller = { phone: o.reseller.user.phone, userId: o.reseller.user.id };
+  const supplierLink = `${deps.appUrl}/supplier/orders/${o.id}`;
+  if (change.kind === "opened") {
+    await send(deps, buyer, "dispute.opened.buyer", `CampusPlug: we've got your report on order ${o.code}. We'll look into it and text you. Details: ${link}`, link);
+    await send(deps, supplier, "dispute.opened.supplier", `CampusPlug: the buyer reported a problem with order ${o.code}. Payment is on hold while we look into it. Give your side: ${supplierLink}`, supplierLink);
+    await send(deps, reseller, "dispute.opened.reseller", `CampusPlug: the buyer reported a problem with order ${o.code}. Your earnings wait until we've looked into it.`, `${deps.appUrl}/reseller/orders`);
+    return;
+  }
+  if (change.kind === "withdrawn" || change.outcome === "release") {
+    const why = change.kind === "withdrawn" ? "the buyer withdrew their report" : "we reviewed it and the order stands";
+    if (change.kind === "resolved") await send(deps, buyer, "dispute.released.buyer", `CampusPlug: we've reviewed order ${o.code} and closed your report. The seller has been paid. Details: ${link}`, link);
+    await send(deps, supplier, "dispute.released.supplier", `CampusPlug: order ${o.code} is complete (${why}). Your earnings are in your balance.`, supplierLink);
+    await send(deps, reseller, "dispute.released.reseller", `CampusPlug: order ${o.code} is complete (${why}). You earned ${formatNaira(o.resellerEarningsKobo)}.`, `${deps.appUrl}/payouts`);
+    return;
+  }
+  const amount = formatNaira(change.refundKobo);
+  await send(deps, buyer, "dispute.refund.buyer", `CampusPlug: we've reviewed order ${o.code}: ${amount} will be refunded to you. Tell us where to send it: ${link}`, link);
+  const what = change.outcome === "refund" ? `the buyer gets all ${amount} back` : `the buyer gets ${amount} back`;
+  await send(deps, supplier, "dispute.refund.supplier", `CampusPlug: we've reviewed order ${o.code}: ${what}. Details: ${supplierLink}`, supplierLink);
+  await send(deps, reseller, "dispute.refund.reseller", `CampusPlug: we've reviewed order ${o.code}: ${what}.`, `${deps.appUrl}/reseller/orders`);
+}
+
+/** A refund reached the buyer's bank, or didn't. */
+export async function notifyRefund(deps: NotifyDeps, refundId: string) {
+  const r = await deps.db.refund.findUniqueOrThrow({
+    where: { id: refundId },
+    select: { status: true, amountKobo: true, buyerPhone: true, bankName: true, accountNumber: true, order: { select: { trackingToken: true, code: true } } },
+  });
+  const link = r.order ? trackingUrl(deps.appUrl, r.order.trackingToken) : undefined;
+  const account = r.bankName && r.accountNumber ? `${r.bankName} ••••${r.accountNumber.slice(-4)}` : "your account";
+  const what = r.order ? ` for order ${r.order.code}` : "";
+  if (r.status === "SENT") {
+    await send(deps, { phone: r.buyerPhone }, "refund.sent", `CampusPlug: your refund of ${formatNaira(r.amountKobo)}${what} has been sent to ${account}.`, link);
+  } else if (r.status === "OWED") {
+    await send(deps, { phone: r.buyerPhone }, "refund.failed",
+      `CampusPlug: we couldn't send your ${formatNaira(r.amountKobo)} refund${what} to ${account}. Check the details and try again${link ? `: ${link}` : "."}`, link);
+  }
+}
+
+/** The outcome of an identity check that needed an admin. */
+export async function notifyKycDecision(deps: NotifyDeps, userId: string, status: "VERIFIED" | "REJECTED") {
+  const u = await deps.db.user.findUniqueOrThrow({ where: { id: userId }, select: { phone: true } });
+  const body =
+    status === "VERIFIED"
+      ? "CampusPlug: your identity is verified. You can now withdraw your supplier earnings."
+      : "CampusPlug: we couldn't verify your identity. Open CampusPlug to see why and try again.";
+  await send(deps, { phone: u.phone, userId }, `kyc.${status.toLowerCase()}`, body, `${deps.appUrl}/supplier/verify`);
+}

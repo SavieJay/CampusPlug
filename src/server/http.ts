@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import { env } from "@/lib/env";
@@ -18,6 +19,9 @@ export function handler<Args extends unknown[]>(fn: (...args: Args) => Promise<R
     try {
       return await fn(...args);
     } catch (err) {
+      // Next's own control flow (e.g. a GET handler reading cookies or headers bails out of prerendering
+      // so it runs per request): never turn that into an error response.
+      unstable_rethrow(err);
       if (err instanceof AppError) return jsonError(err.code, err.message, err.status, err.details);
       if (err instanceof ZodError) {
         const fields: Record<string, string> = {};

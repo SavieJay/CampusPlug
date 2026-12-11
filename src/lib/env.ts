@@ -48,6 +48,8 @@ const schema = z
     OPAY_PAYOUT_BASE_URL: z.string().url().default("http://sandbox-cashierapi.opayweb.com"),
     PAYSTACK_SECRET_KEY: z.string().optional(),
     PAYSTACK_BASE_URL: z.string().url().default("https://api.paystack.co"),
+    /** Who checks BVN/NIN (D65): the mock (test numbers), or "manual" (every check waits for an admin). */
+    KYC_PROVIDER: z.enum(["mock", "manual"]).default("mock"),
     /** Bearer token for /api/cron/run, for hosts that run scheduled jobs over HTTP. Leave empty to disable it. */
     CRON_SECRET: z.string().min(32, "CRON_SECRET must be at least 32 characters").optional().or(z.literal("").transform(() => undefined)),
 
@@ -83,6 +85,9 @@ const schema = z
     }
     if (env.NODE_ENV === "production" && env.PAYMENT_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
       ctx.addIssue({ code: "custom", message: "PAYMENT_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true" });
+    }
+    if (env.NODE_ENV === "production" && env.KYC_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
+      ctx.addIssue({ code: "custom", message: "KYC_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true (or use KYC_PROVIDER=manual)" });
     }
     if (env.NODE_ENV === "production" && env.SMS_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
       ctx.addIssue({ code: "custom", message: "SMS_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true" });

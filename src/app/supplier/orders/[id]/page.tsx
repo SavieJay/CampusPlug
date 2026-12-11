@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DisputeReply } from "@/components/supplier/DisputeReply";
 import { OrderActions } from "@/components/supplier/OrderActions";
 import { Alert, Badge, Card, PageTitle } from "@/components/ui";
 import { formatNaira } from "@/lib/money";
@@ -9,6 +10,7 @@ import { requireArea } from "@/server/auth/current";
 import { supplierForUser } from "@/server/catalogue/products";
 import { db } from "@/server/db";
 import { supplierOrderDetail } from "@/server/orders/views";
+import { DISPUTE_REASON_LABEL, DISPUTE_STATUS_LABEL } from "@/server/trust/disputes";
 
 export const metadata: Metadata = { title: "Order" };
 
@@ -39,7 +41,12 @@ export default async function SupplierOrderPage({ params }: PageProps<"/supplier
 
       {o.status === "COMPLETED" && (
         <Alert tone="success">
-          Completed. {pod ? "You collected the cash; the reseller's profit comes out of your earnings." : `${formatNaira(o.supplierEarningsKobo)} is in your earnings.`}{" "}
+          Completed.{" "}
+          {o.refundedKobo > 0
+            ? `${formatNaira(o.refundedKobo)} was refunded to the buyer after review; your earnings were reduced by that much.`
+            : pod
+              ? "You collected the cash; the reseller's profit comes out of your earnings."
+              : `${formatNaira(o.supplierEarningsKobo)} is in your earnings.`}{" "}
           <Link href="/payouts" className="font-semibold underline">
             Withdraw
           </Link>
@@ -48,7 +55,30 @@ export default async function SupplierOrderPage({ params }: PageProps<"/supplier
       {o.status === "DELIVERED" && o.autoCompleteAt && (
         <Alert tone="info">Waiting for the buyer to confirm. If they don&apos;t report a problem, it completes on {dateTime.format(o.autoCompleteAt)}.</Alert>
       )}
-      {(o.status === "REFUNDED" || o.status === "CANCELLED") && (
+      {o.dispute && (
+        <Card className="space-y-2" data-testid="dispute">
+          <h2 className="font-bold">The buyer reported a problem</h2>
+          <p>
+            <Badge tone={o.dispute.status === "OPEN" ? "accent" : "neutral"}>{DISPUTE_STATUS_LABEL[o.dispute.status]}</Badge> {DISPUTE_REASON_LABEL[o.dispute.reason]}
+          </p>
+          <p className="text-sm whitespace-pre-line text-stone-700">&ldquo;{o.dispute.details}&rdquo;</p>
+          {o.dispute.status === "OPEN" ? (
+            <>
+              <p className="text-sm text-stone-600">Payment for this order is on hold while CampusPlug looks into it. Tell us your side.</p>
+              <DisputeReply orderId={o.id} current={o.dispute.sellerResponse} />
+            </>
+          ) : (
+            <>
+              {o.dispute.sellerResponse && <p className="text-sm text-stone-600">You said: {o.dispute.sellerResponse}</p>}
+              {o.dispute.resolution && <p className="text-sm text-stone-700">CampusPlug: {o.dispute.resolution}</p>}
+            </>
+          )}
+        </Card>
+      )}
+      {o.status === "REFUNDED" && o.dispute && o.dispute.status !== "OPEN" && (
+        <Alert tone="warning">Refunded to the buyer after review. {pod ? `The ${formatNaira(o.totalKobo)} you collected was taken from your earnings.` : "You weren't paid for this order."}</Alert>
+      )}
+      {(o.status === "REFUNDED" || o.status === "CANCELLED") && !o.dispute && (
         <Alert tone="warning">
           {o.status === "REFUNDED" ? "Refunded to the buyer" : "Cancelled"}
           {o.cancelText ? `: ${o.cancelText}.` : "."} The stock went back to your product.
@@ -62,7 +92,7 @@ export default async function SupplierOrderPage({ params }: PageProps<"/supplier
         payOnDelivery={pod}
         totalKobo={o.totalKobo}
         codeAttempts={o.deliveryCodeAttempts}
-        runners={o.runners.map((r) => ({ id: r.id, name: r.user.name }))}
+        runners={o.runners.map((r) => ({ id: r.id, name: r.ratingCount > 0 ? `${r.user.name ?? "Runner"} (★ ${(r.ratingSum / r.ratingCount).toFixed(1)})` : r.user.name }))}
         runnerId={o.runner?.id ?? null}
         canAssignRunner={o.canAssignRunner}
       />

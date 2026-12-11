@@ -2,9 +2,11 @@ import { z } from "zod";
 import { hmac, safeEqualHex } from "@/lib/crypto";
 import { canAssignRunner, MAX_DELIVERY_CODE_ATTEMPTS, nextStatus, type FlowStatus, type OrderAction } from "@/lib/order-flow";
 import { ORDER_STATUS_LABEL } from "@/lib/order-quote";
+import { splitAfterRefund } from "@/lib/refund-split";
 import type { Db, DbTx } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { credit, debit, platformAccount, postLedger, userAccount } from "@/server/ledger/post";
+import { recordRefundOwed } from "@/server/refunds/refunds";
 
 /**
  * Moving an order from "paid" (or placed, for pay on delivery) to completed or refunded (PLAN §5,
@@ -18,6 +20,7 @@ export type Actor =
   | { kind: "supplier"; supplierId: string; userId: string }
   | { kind: "runner"; runnerId: string; userId: string }
   | { kind: "buyer"; token: string }
+  | { kind: "admin"; userId: string }
   | { kind: "system" };
 
 export type Transition = {
@@ -34,6 +37,7 @@ export const CANCEL_TEXT: Record<string, string> = {
   supplier_declined: "The seller couldn't take this order",
   accept_timeout: "The seller didn't confirm the order in time",
   supplier_cancelled: "The seller couldn't complete this order",
+  dispute_refunded: "Refunded after CampusPlug reviewed the problem you reported",
 };
 
 // ───────────────────────────── Delivery code (D52) ─────────────────────────────
@@ -81,6 +85,7 @@ const ORDER_FOR_FLOW = {
   paymentId: true,
   deliveredAt: true,
   resellerId: true,
+  buyerPhone: true,
 } as const;
 
 export const actionInput = z
@@ -93,13 +98,13 @@ export const actionInput = z
   .strict();
 export type ActionInput = z.input<typeof actionInput>;
 
-type FlowOrder = Awaited<ReturnType<typeof lockOrder>>;
+export type FlowOrder = NonNullable<Awaited<ReturnType<typeof lockOrder>>>;
 
 /**
  * Locks the order row and reads what the state machine and settlement need. One query at a time: a
  * transaction has one connection, and Prisma would otherwise load the relations side by side on it.
  */
-async function lockOrder(tx: DbTx, orderId: string) {
+export async function lockOrder(tx: DbTx, orderId: string) {
   await tx.$queryRaw`SELECT 1 FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
   const order = await tx.order.findUnique({ where: { id: orderId }, select: ORDER_FOR_FLOW });
   if (!order) return null;
@@ -109,7 +114,7 @@ async function lockOrder(tx: DbTx, orderId: string) {
   return { ...order, supplier, reseller, items };
 }
 
-function owns(order: NonNullable<FlowOrder>, actor: Actor): boolean {
+function owns(order: FlowOrder, actor: Actor): boolean {
   switch (actor.kind) {
     case "supplier":
       return order.supplierId === actor.supplierId;
@@ -117,15 +122,16 @@ function owns(order: NonNullable<FlowOrder>, actor: Actor): boolean {
       return order.runnerId === actor.runnerId;
     case "buyer":
       return order.trackingToken === actor.token;
+    case "admin":
     case "system":
       return true;
   }
 }
 
-function actorFields(actor: Actor) {
-  return actor.kind === "supplier" || actor.kind === "runner"
-    ? { actorType: "USER" as const, actorUserId: actor.userId }
-    : { actorType: actor.kind === "buyer" ? ("BUYER" as const) : ("SYSTEM" as const), actorUserId: null };
+export function actorFields(actor: Actor) {
+  if (actor.kind === "supplier" || actor.kind === "runner") return { actorType: "USER" as const, actorUserId: actor.userId };
+  if (actor.kind === "admin") return { actorType: "ADMIN" as const, actorUserId: actor.userId };
+  return { actorType: actor.kind === "buyer" ? ("BUYER" as const) : ("SYSTEM" as const), actorUserId: null };
 }
 
 /**
@@ -220,6 +226,9 @@ export async function transitionOrder(deps: FulfilmentDeps, orderId: string, act
         break;
       case "pack":
         break;
+      default:
+        // Disputes have their own entry points (src/server/trust/disputes.ts), with the inputs they need.
+        throw new AppError("conflict", "That can't be done here.", 409);
     }
 
     // Guarded on the status we read, as a second line behind the row lock.
@@ -243,7 +252,7 @@ async function restoreStock(tx: DbTx, items: { variantId: string; quantity: numb
 }
 
 /** Paid order not filled: the money held in escrow is owed back to the buyer (sent with M6's refunds). */
-async function refundInTx(tx: DbTx, order: NonNullable<FlowOrder>): Promise<number> {
+async function refundInTx(tx: DbTx, order: FlowOrder): Promise<number> {
   const amount = order.totalKobo - order.refundedKobo;
   if (amount <= 0) return 0;
   await postLedger(tx, {
@@ -254,7 +263,7 @@ async function refundInTx(tx: DbTx, order: NonNullable<FlowOrder>): Promise<numb
     paymentId: order.paymentId,
     lines: [debit(platformAccount("ESCROW"), amount), credit(platformAccount("REFUNDS"), amount)],
   });
-  if (order.paymentId) await tx.payment.update({ where: { id: order.paymentId }, data: { refundDueKobo: { increment: amount } } });
+  await recordRefundOwed(tx, { orderId: order.id, paymentId: order.paymentId, buyerPhone: order.buyerPhone, amountKobo: amount, reason: "order_not_filled" });
   return amount;
 }
 
@@ -262,38 +271,47 @@ async function refundInTx(tx: DbTx, order: NonNullable<FlowOrder>): Promise<numb
  * Completion moves the money (PLAN §3). Paid online: escrow is split between supplier, reseller and
  * platform. Pay on delivery: the supplier already has the cash, so the reseller's margin comes out of the
  * supplier's balance (which may go negative, D21).
+ *
+ * After a dispute, part or all of the order can go back to the buyer (`refundKobo`, D59): it's taken from
+ * the supplier's share first (`splitAfterRefund`) and recorded as owed in REFUNDS. For pay on delivery the
+ * supplier holds the cash, so their balance gives up the refund as well as the margin.
  */
-async function settleInTx(tx: DbTx, order: NonNullable<FlowOrder>) {
-  const supplier = order.supplier.userId;
-  const reseller = order.reseller.userId;
+export async function settleInTx(tx: DbTx, order: FlowOrder, refundKobo = 0) {
+  const supplier = userAccount("SUPPLIER_BALANCE", order.supplier.userId);
+  const reseller = userAccount("RESELLER_BALANCE", order.reseller.userId);
+  const shares = splitAfterRefund(order, refundKobo);
+  const type = refundKobo === 0 ? null : refundKobo === order.totalKobo ? ("REFUND" as const) : ("PARTIAL_REFUND" as const);
+  const refundText = type === "REFUND" ? ": refunded in full" : type === "PARTIAL_REFUND" ? `: ${refundKobo} kobo refunded` : "";
+  const credits = [
+    credit(reseller, shares.resellerKobo),
+    credit(platformAccount("PLATFORM_REVENUE"), shares.platformKobo),
+    credit(platformAccount("REFUNDS"), shares.refundKobo),
+  ];
   if (order.paymentMethod === "PAY_ON_DELIVERY") {
-    if (order.itemsMarginKobo === 0) return;
+    const supplierGivesUp = order.totalKobo - shares.supplierKobo;
+    if (supplierGivesUp > 0) {
+      await postLedger(tx, {
+        type: type ?? "POD_SETTLED",
+        idempotencyKey: `pod:${order.id}`,
+        description: `Order ${order.code} (pay on delivery): margin${refundKobo > 0 ? " and refund" : ""} from the supplier's balance${refundText}`,
+        orderId: order.id,
+        lines: [debit(supplier, supplierGivesUp), ...credits],
+      });
+    }
+  } else {
     await postLedger(tx, {
-      type: "POD_SETTLED",
-      idempotencyKey: `pod:${order.id}`,
-      description: `Order ${order.code} (pay on delivery): margin from the supplier's balance`,
+      type: type ?? "ESCROW_RELEASED",
+      idempotencyKey: `release:${order.id}`,
+      description: `Order ${order.code} completed${refundText}`,
       orderId: order.id,
-      lines: [
-        debit(userAccount("SUPPLIER_BALANCE", supplier), order.itemsMarginKobo),
-        credit(userAccount("RESELLER_BALANCE", reseller), order.resellerEarningsKobo),
-        credit(platformAccount("PLATFORM_REVENUE"), order.platformFeeKobo),
-      ],
+      paymentId: order.paymentId,
+      lines: [debit(platformAccount("ESCROW"), order.totalKobo), credit(supplier, shares.supplierKobo), ...credits],
     });
-    return;
   }
-  await postLedger(tx, {
-    type: "ESCROW_RELEASED",
-    idempotencyKey: `release:${order.id}`,
-    description: `Order ${order.code} completed`,
-    orderId: order.id,
-    paymentId: order.paymentId,
-    lines: [
-      debit(platformAccount("ESCROW"), order.totalKobo),
-      credit(userAccount("SUPPLIER_BALANCE", supplier), order.supplierEarningsKobo),
-      credit(userAccount("RESELLER_BALANCE", reseller), order.resellerEarningsKobo),
-      credit(platformAccount("PLATFORM_REVENUE"), order.platformFeeKobo),
-    ],
-  });
+  if (refundKobo > 0) {
+    await recordRefundOwed(tx, { orderId: order.id, paymentId: order.paymentId, buyerPhone: order.buyerPhone, amountKobo: refundKobo, reason: "dispute" });
+  }
+  return shares;
 }
 
 // ───────────────────────────── Runners (D54) ─────────────────────────────
@@ -304,7 +322,7 @@ export async function runnersForOrder(db: Db, campusId: string) {
     where: { campusId, isApproved: true, isAvailable: true, user: { status: "ACTIVE", roles: { has: "RUNNER" } } },
     orderBy: [{ ratingCount: "desc" }, { createdAt: "asc" }],
     take: 30,
-    select: { id: true, user: { select: { name: true } } },
+    select: { id: true, ratingSum: true, ratingCount: true, user: { select: { name: true } } },
   });
 }
 

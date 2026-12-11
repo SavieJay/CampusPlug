@@ -45,6 +45,8 @@ enum OtpPurpose {
   ORDER_ACCESS
   /// Step-up check before a payout bank account is added or changed (D55).
   BANK_ACCOUNT
+  /// A buyer giving the account their refund goes to (D60).
+  REFUND_ACCOUNT
 }
 
 enum OtpChannel {
@@ -175,6 +177,8 @@ enum LedgerTxnType {
   POD_SETTLED // pay-on-delivery: margin moved from the supplier's balance to the reseller and platform
   BOOST_PURCHASED
   ADJUSTMENT
+  /// A refund owed (in REFUNDS) reached the buyer's bank (D60).
+  REFUND_SENT
 }
 
 enum PayoutSource {
@@ -204,6 +208,13 @@ enum DisputeStatus {
   RESOLVED_PARTIAL_REFUND
   RESOLVED_RELEASE
   WITHDRAWN
+}
+
+/// A refund owed to a buyer (D60): waiting for where to send it (or a retry), on its way, or sent.
+enum RefundStatus {
+  OWED
+  SENDING
+  SENT
 }
 
 enum RatingTarget {
@@ -279,6 +290,7 @@ model User {
   reportsHandled               Report[]              @relation("ReportHandler")
   disputesResolved             Dispute[]
   auditLogs                    AuditLog[]
+  refundsSent                  Refund[]
   ordersAsBuyer                Order[]               @relation("OrderBuyer")
 }
 
@@ -537,6 +549,8 @@ model Product {
   /// Default unit base price. A variant may override it. Resellers add any profit on top (DECISIONS D32).
   basePriceKobo      Int
   status             ProductStatus @default(DRAFT)
+  /// Why an admin removed or held the listing, shown to the supplier (D63).
+  moderationNote     String?
   allowPayOnDelivery Boolean       @default(false)
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
@@ -598,18 +612,21 @@ model ProductVariant {
 // ─────────────────────────── Storefronts ───────────────────────────
 
 model Storefront {
-  id           String    @id @default(cuid())
-  resellerId   String
+  id              String    @id @default(cuid())
+  resellerId      String
   /// Public short path: /s/<slug>, e.g. /s/ada-snacks
-  slug         String    @unique
-  name         String
-  tagline      String?
-  campusId     String?
-  isPaused     Boolean   @default(false)
-  pauseMessage String?
-  pausedUntil  DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  slug            String    @unique
+  name            String
+  tagline         String?
+  campusId        String?
+  isPaused        Boolean   @default(false)
+  pauseMessage    String?
+  pausedUntil     DateTime?
+  /// Taken down by an admin after a report (D63). Only an admin can lift it.
+  suspendedAt     DateTime?
+  suspendedReason String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   reseller ResellerProfile  @relation(fields: [resellerId], references: [id], onDelete: Cascade)
   campus   Campus?          @relation(fields: [campusId], references: [id])
@@ -687,20 +704,20 @@ model Order {
   refundedKobo         Int  @default(0)
 
   /// HMAC of the delivery code the buyer reads out at handover.
-  deliveryCodeHash String?
+  deliveryCodeHash     String?
   /// Wrong delivery codes entered; at 5 the code stops working and the buyer confirms instead (D52).
-  deliveryCodeAttempts Int @default(0)
-  paymentExpiresAt DateTime?
-  paidAt           DateTime?
-  acceptedAt       DateTime?
-  deliveredAt      DateTime?
-  buyerConfirmedAt DateTime?
-  autoCompleteAt   DateTime?
-  completedAt      DateTime?
-  cancelledAt      DateTime?
-  cancelReason     String?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  deliveryCodeAttempts Int       @default(0)
+  paymentExpiresAt     DateTime?
+  paidAt               DateTime?
+  acceptedAt           DateTime?
+  deliveredAt          DateTime?
+  buyerConfirmedAt     DateTime?
+  autoCompleteAt       DateTime?
+  completedAt          DateTime?
+  cancelledAt          DateTime?
+  cancelReason         String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   storefront   Storefront          @relation(fields: [storefrontId], references: [id])
   reseller     ResellerProfile     @relation(fields: [resellerId], references: [id])
@@ -717,6 +734,7 @@ model Order {
   ledgerTxns   LedgerTransaction[]
   ratings      Rating[]
   dispute      Dispute?
+  refunds      Refund[]
 
   @@index([supplierId, status])
   @@index([resellerId, status])
@@ -802,6 +820,7 @@ model Payment {
   orders     Order[]
   boosts     ProductBoost[]
   ledgerTxns LedgerTransaction[]
+  refunds    Refund[]
 
   @@index([status, createdAt])
   @@index([status, expiresAt])
@@ -847,6 +866,7 @@ model LedgerTransaction {
   paymentId      String?
   payoutId       String?
   boostId        String?
+  refundId       String?
   description    String?
   createdAt      DateTime      @default(now())
 
@@ -854,6 +874,7 @@ model LedgerTransaction {
   payment Payment?      @relation(fields: [paymentId], references: [id])
   payout  Payout?       @relation(fields: [payoutId], references: [id])
   boost   ProductBoost? @relation(fields: [boostId], references: [id])
+  refund  Refund?       @relation(fields: [refundId], references: [id])
   entries LedgerEntry[]
 
   @@index([orderId])
@@ -984,18 +1005,21 @@ model Rating {
 }
 
 model Dispute {
-  id            String        @id @default(cuid())
-  orderId       String        @unique
-  openedByPhone String
-  reason        DisputeReason
-  details       String
-  evidenceKeys  String[]      @default([])
-  status        DisputeStatus @default(OPEN)
-  resolution    String?
-  refundKobo    Int?
-  resolvedById  String?
-  resolvedAt    DateTime?
-  createdAt     DateTime      @default(now())
+  id                String        @id @default(cuid())
+  orderId           String        @unique
+  openedByPhone     String
+  reason            DisputeReason
+  details           String
+  evidenceKeys      String[]      @default([])
+  /// The supplier's side of the story, shown to the admin who decides (D59).
+  sellerResponse    String?
+  sellerRespondedAt DateTime?
+  status            DisputeStatus @default(OPEN)
+  resolution        String?
+  refundKobo        Int?
+  resolvedById      String?
+  resolvedAt        DateTime?
+  createdAt         DateTime      @default(now())
 
   order      Order @relation(fields: [orderId], references: [id])
   resolvedBy User? @relation(fields: [resolvedById], references: [id])
@@ -1011,7 +1035,11 @@ model Report {
   reporterPhone  String?
   reason         ReportReason
   details        String?
+  /// HMAC of the reporter's IP, for rate limiting anonymous reports (D63).
+  reporterIpHash String?
   status         ReportStatus @default(OPEN)
+  /// What the admin did, e.g. "Listing removed".
+  actionNote     String?
   handledById    String?
   handledAt      DateTime?
   createdAt      DateTime     @default(now())
@@ -1022,6 +1050,9 @@ model Report {
   handledBy  User?       @relation("ReportHandler", fields: [handledById], references: [id])
 
   @@index([status])
+  @@index([productId])
+  @@index([storefrontId])
+  @@index([reporterIpHash, createdAt])
 }
 
 // ─────────────────────── Notifications & ops ───────────────────────
@@ -1082,4 +1113,45 @@ model PlatformConfig {
   /// Promoted products shown at the top of each catalogue page or search.
   boostSlotsPerPage      Int      @default(3)
   updatedAt              DateTime @updatedAt
+}
+
+/// Money owed back to a buyer (D60): from an order that wasn't filled, a dispute, or a wrong payment amount.
+/// The amount sits in the ledger's REFUNDS account until it's sent (REFUNDS → BUYER_PAYMENTS).
+model Refund {
+  id                   String           @id @default(cuid())
+  orderId              String?
+  paymentId            String?
+  /// Who gets it: the phone that paid (or ordered, for pay on delivery).
+  buyerPhone           String
+  amountKobo           Int
+  /// order_not_filled · dispute · overpaid · underpaid · late
+  reason               String
+  status               RefundStatus     @default(OWED)
+  /// Where it goes, after name enquiry. Set by the buyer (with an SMS code) or an admin.
+  bankCode             String?
+  bankName             String?
+  accountNumber        String?
+  accountName          String?
+  provider             PaymentProvider?
+  /// The current attempt's transfer reference; a new one for each attempt after a failure.
+  reference            String?          @unique
+  attempts             Int              @default(0)
+  providerTransferCode String?
+  failureReason        String?
+  /// Set when an admin records a refund sent outside the app (e.g. from the provider's dashboard).
+  manualNote           String?
+  sentById             String?
+  lastCheckedAt        DateTime?
+  sentAt               DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  order      Order?              @relation(fields: [orderId], references: [id])
+  payment    Payment?            @relation(fields: [paymentId], references: [id])
+  sentBy     User?               @relation(fields: [sentById], references: [id])
+  ledgerTxns LedgerTransaction[]
+
+  @@index([status, createdAt])
+  @@index([orderId])
+  @@index([paymentId])
 }

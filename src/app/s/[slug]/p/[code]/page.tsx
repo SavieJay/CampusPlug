@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ReportListing } from "@/components/ReportListing";
 import { ShareButtons } from "@/components/ShareButtons";
 import { Alert, Badge, Card, LinkButton } from "@/components/ui";
 import { env } from "@/lib/env";
@@ -201,6 +202,8 @@ export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[co
           label="WhatsApp"
         />
       </section>
+
+      <ReportListing store={p.store.slug} code={p.code} label={t("product.report")} />
     </article>
   );
 }

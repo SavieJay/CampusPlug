@@ -18,8 +18,8 @@ It's a mobile-first installable web app (PWA), built for 360px screens and 3G co
 | 3. Reseller side: catalogue, margin calculator, my store, storefront, WhatsApp share and share picture | ✅ done |
 | 4. Checkout & payments: checkout with phone OTP, bank transfer to a one-time account, pay on delivery, tracking, reconciliation, boosts | ✅ done |
 | 5. Fulfilment & payouts: supplier order workflow, runners, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance | ✅ done |
-| 6. Trust & admin | next |
-| 7. Polish | planned |
+| 6. Trust & admin: disputes and refunds, ratings, badges, reports and moderation, supplier KYC, shop pause, admin dashboard | ✅ done |
+| 7. Polish | next |
 
 What works today:
 
@@ -44,7 +44,7 @@ What works today:
   for 30 minutes, or **pay on delivery** where the supplier allows it (orders up to ₦10,000, or more after 3
   completed orders). The buyer gets a private tracking link `/o/<token>` by SMS, showing the account to pay into,
   a countdown, "I've sent the money", and then the order's progress. Under-, over- and late payments are handled
-  and any money owed back is recorded (sent in Milestone 6). Once the seller accepts, the buyer gets a **6-digit
+  and any money owed back is refunded (see Trust below). Once the seller accepts, the buyer gets a **6-digit
   delivery code** by SMS (also on the tracking page) to read out at handover, and can tap "I got my order" to confirm.
 - **Fulfilment (M5):** suppliers get an Orders tab (To do · On the way · Done) and act on each order: accept or
   decline, pack, send out (with a courier note for other campuses), give it to a campus runner, and hand it over by
@@ -56,9 +56,24 @@ What works today:
 - **Payouts (M5):** `/payouts` shows supplier and reseller balances, the bank account (name enquiry, then an SMS
   code to change it) and past withdrawals. Withdraw any amount from ₦1,000 up to what's available; it's paid by the
   payment provider's transfer API and followed to the bank (webhook or polling). Supplier earnings need verified
-  identity first (the KYC flow is Milestone 6; demo suppliers are verified).
+  identity first (Trust below; demo suppliers are verified).
 - **Boosts:** bought by bank transfer, or from the supplier's earnings; a boost starts once paid, or when the
   current one ends.
+- **Trust (M6):** within 48 hours of delivery (when the code wasn't used) the buyer can **report a problem** from the
+  tracking page: the money is held and the order stops auto-completing. The supplier replies on the order; the buyer
+  can withdraw the report; an admin decides: pay the seller, **refund part** (taken from the supplier's share first)
+  or **refund all**. Any refund owed, from a dispute, a declined or expired order, or an over/under/late payment, shows
+  on the tracking page: the buyer gives a bank account (name enquiry, then an SMS code to the phone that ordered) and
+  it's sent by the payment provider, followed like a payout. Buyers **rate** completed orders (1 to 5 stars, for the
+  store and the supplier, and the runner if there was one); stores and suppliers show their average and **badges**
+  ("Verified supplier", "Verified student", "Top rated"). Anyone can **report** a product or store; listings removed
+  by moderation tell the supplier why. Suppliers **verify their identity** with BVN or NIN at `/supplier/verify`
+  (name checked against the record; unclear cases go to an admin) and can **pause their shop** until a date.
+- **Admin (M6):** `/admin` shows GMV, order counts, platform balances (escrow, revenue, refunds owed), queues and the
+  audit log, with tabs for disputes, refunds (send, record as paid, check), moderation (reports, take-downs, listings
+  in review), verification (KYC, runner applications), payouts, users (search, suspend, mark verified student),
+  campuses (campuses, hostels, pickup points) and settings (fees, limits, timers, pay on delivery, boost plans).
+  Every admin action is written to the audit log. Students apply to be runners from their dashboard.
 
 Fees: CampusPlug takes 10% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
 supplier arranges delivery and receives the delivery fee. See [`docs/PLAN.md`](docs/PLAN.md) §3.
@@ -103,7 +118,12 @@ auto-complete, payout checks and boost expiry run in the worker: `npm run worker
 
 Withdrawals on the mock provider go to a test bank. Any 10-digit account number is accepted and paid at once, except:
 numbers starting `000` aren't found by name enquiry, numbers ending `9999` fail (the money comes back), and numbers
-ending `8888` stay "on its way". The SMS code to save an account is in the outbox like any other code.
+ending `8888` stay "on its way". The SMS code to save an account is in the outbox like any other code. Buyers'
+refunds use the same test bank.
+
+With `KYC_PROVIDER="mock"` (the default), BVNs and NINs are checked against a pretend register: numbers ending `0000`
+have no record, `1111` belongs to "CHUKWUEMEKA OBI" (a name mismatch, so it goes to an admin), `2222` can't be checked
+automatically (goes to an admin), and any other 11 digits come back with the account's own name.
 
 ### Trying the whole flow
 
@@ -112,6 +132,9 @@ ending `8888` stay "on its way". The SMS code to save an account is in the outbo
    tracking page and in the outbox. Optionally pick Segun as the runner, then **Out for delivery**.
 3. Enter the code (as Titi, or as Segun, 0800 000 0006, on `/runner`). The order completes.
 4. Titi and Ada (0800 000 0005) open **Payouts**, add a bank account and withdraw.
+
+For a dispute: in step 3 use **Delivered, but no code?** instead, then on the tracking page **Report a problem**. Sign
+in as the admin (0800 000 0001) → **Disputes** → refund part of it; back on the tracking page, **Get my … back**.
 
 ### Signing in on mock SMS
 
@@ -136,20 +159,21 @@ Any other Nigerian number creates a new account and goes through onboarding. To 
 ## Tests
 
 ```bash
-npm run test:unit      # pure logic: money, fee split and kobo rounding, order quotes, the order state machine and delivery codes, payment and payout providers (signatures, parsing, OPay sorted-JSON signing), margin calculator, catalogue ranking, share picture, pay on delivery, product input, images, moderation
-npm run test:int       # against a real Postgres: OTP, sessions, products, photos, delivery rates, catalogue filters and boosts, reseller stores, buyer pages, checkout, payments (exact, under, over, late, replayed and forged webhooks, reconciliation, expiry), every fulfilment step with its ledger postings (paid and pay on delivery), refunds, timeouts, auto-complete, wrong-code lockout, runners and who may do what, payouts (limits, KYC, in flight, pending, failed, reversed, reconciled, concurrent), bank accounts with SMS code, boost from balance, ledger balance, DB guards
+npm run test:unit      # pure logic: money, fee split and kobo rounding, order quotes, the order state machine (disputes included) and delivery codes, refund split, badges, name matching, mock KYC, payment and payout providers (signatures, parsing, OPay sorted-JSON signing), margin calculator, catalogue ranking, share picture, pay on delivery, product input, images, moderation
+npm run test:int       # against a real Postgres: OTP, sessions, products, photos, delivery rates, catalogue filters and boosts, reseller stores, buyer pages, checkout, payments (exact, under, over, late, replayed and forged webhooks, reconciliation, expiry), every fulfilment step with its ledger postings (paid and pay on delivery), timeouts, auto-complete, wrong-code lockout, runners and who may do what, payouts (limits, KYC, in flight, pending, failed, reversed, reconciled, concurrent), bank accounts with SMS code, boost from balance, the refund ledger (disputes released, part- and fully refunded, paid and pay on delivery; refunds sent, failed, pending, reversed, reconciled, recorded by hand), ratings, KYC, reports and take-downs, shop pause, admin actions, admin authorization on every admin API, ledger balance, DB guards
 npm test               # both
 
-npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers, including the definition of done: order → pay → accept → runner hands over with the code → supplier and reseller withdraw
+npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers, including the definitions of done: order → pay → accept → runner hands over with the code → supplier and reseller withdraw; and delivered → buyer reports a problem → supplier replies → admin refunds part → buyer gets the refund with an SMS code → rates the order
 ```
 
 - Integration tests **drop and recreate** the database in `TEST_DATABASE_URL` on every run, applying every
   migration's SQL in order (so the real triggers and CHECK constraints are tested). Its name must contain `test`.
 - E2E tests need the dev database migrated and seeded. Run `npx playwright install chromium` once, or set
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an installed Chrome. They sign up many accounts from one machine,
-  so the test server runs with the per-IP OTP limit off (`TRUSTED_PROXY_HOPS=0`). The fulfilment test signs in
-  as the demo accounts, which have the normal per-phone limits (60 s between codes, 5 an hour): wait a minute
-  between runs, and run it at most twice an hour on the same database.
+  so the test server runs with the per-IP OTP limit off (`TRUSTED_PROXY_HOPS=0`). The fulfilment and trust tests
+  sign in as the demo accounts, which have the normal per-phone limits (60 s between codes, which the tests wait
+  out, and 5 an hour): run the suite at most twice an hour on the same database. Each run uses demo stock;
+  `npm run db:seed` tops it back up.
 - Signing in repeatedly from one machine in normal use is limited to 20 codes an hour (per-IP OTP limit).
 - `npm run typecheck` and `npm run lint` must be clean. CI (`.github/workflows/ci.yml`) runs everything,
   E2E included, on every push and pull request.
@@ -201,9 +225,10 @@ Everything is in [`.env.example`](.env.example), with comments. The important on
 | `OPAY_PUBLIC_KEY`, `OPAY_PAYOUT_BASE_URL` | OPay payouts: bank list and name enquiry use the public key; transfers go to OPay's v3 merchant API (sandbox by default) |
 | `CRON_SECRET` | 32+ characters. Turns on `POST /api/cron/run` (Bearer token) for hosts that can't run `npm run worker` |
 | `ALLOW_MOCK_PROVIDERS`, `ALLOW_MOCK_OUTBOX` | Let a production build run on mocks (demo/CI only, never on the real site) |
+| `KYC_PROVIDER` | `mock` · `manual`. Supplier identity checks (BVN/NIN). `manual` sends every check to an admin; a real provider (e.g. Dojah, Smile ID, Prembly) plugs in at `src/server/providers/kyc` |
 | `SEED_DEMO_DATA` | Seed demo users and products in production (they're always seeded in development) |
 
-KYC variables arrive with Milestone 6. Each provider has a mock, so the app always runs with no real keys.
+Each provider has a mock, so the app always runs with no real keys.
 
 **Before taking real money:** the OPay and Paystack clients are written from their public docs and tested
 against recorded responses, not yet against their sandboxes. Run a sandbox payment and a sandbox payout end to end
@@ -231,6 +256,14 @@ OPay's 2021 SDKs, and its name enquiry endpoint isn't in them. With Paystack, tu
 - Payouts: changing the bank account needs name enquiry and an SMS code to the account owner's phone. A withdrawal
   takes the money from the balance under a per-user lock before it's sent, with one open withdrawal per balance and
   a fixed reference per payout, so retries and double taps can't pay twice.
+- Refunds go only to an account confirmed with an SMS code to the phone that placed the order, since a tracking link
+  may have been forwarded. Disputes, refunds and settlements lock the order or refund row; each refund attempt has its
+  own reference and every posting is keyed, so webhooks, the worker and admins can't pay a refund twice.
+- KYC: only an HMAC of the BVN/NIN and its last 4 digits are stored, never the number; one number can verify one
+  account (a unique index); 3 checks a day.
+- Admin: every admin API goes through one wrapper (same-origin check, then an active admin), tested against every
+  admin route as signed-out, each other role, a suspended admin and cross-site. Every admin action is audit-logged.
+- Reports from visitors are limited per IP (HMAC) to 10 an hour; taken-down stores 404 everywhere, checkout included.
 - Tracking links are random 32-character tokens: `noindex`, `no-referrer`, `no-store`, not cached offline, and
   they never show the supplier. Checkout needs an SMS code (or being signed in with that number); a number can
   have at most 3 unpaid orders at once.

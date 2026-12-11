@@ -87,12 +87,33 @@ describe("order state machine", () => {
     expect(availableActions("SUPPLIER_ACCEPTED", "supplier", paid)).toEqual(["pack", "dispatch", "cancel"]);
   });
 
-  it("nothing moves an unpaid, finished or disputed order", () => {
-    for (const status of ["PENDING_PAYMENT", ...CLOSED_STATUSES, "DISPUTED"] as FlowStatus[]) {
-      for (const actor of ["supplier", "runner", "buyer", "system"] as FlowActor[]) {
+  it("nothing moves an unpaid or finished order", () => {
+    for (const status of ["PENDING_PAYMENT", ...CLOSED_STATUSES] as FlowStatus[]) {
+      for (const actor of ["supplier", "runner", "buyer", "system", "admin"] as FlowActor[]) {
         expect(availableActions(status, actor, paid), `${status} ${actor}`).toEqual([]);
       }
     }
+  });
+
+  it("disputes (D59): the buyer opens one after delivery; only an admin decides, the buyer can withdraw", () => {
+    expect(nextStatus("DELIVERED", "open_dispute", "buyer", paid)).toBe("DISPUTED");
+    // Not before delivery, and not by anyone else.
+    expect(nextStatus("OUT_FOR_DELIVERY", "open_dispute", "buyer", paid)).toBeNull();
+    expect(nextStatus("COMPLETED", "open_dispute", "buyer", paid)).toBeNull();
+    expect(nextStatus("DELIVERED", "open_dispute", "supplier", paid)).toBeNull();
+    // A disputed order doesn't complete by itself and the supplier can't move it.
+    expect(availableActions("DISPUTED", "supplier", paid)).toEqual([]);
+    expect(availableActions("DISPUTED", "runner", paid)).toEqual([]);
+    expect(availableActions("DISPUTED", "system", paid)).toEqual([]);
+    expect(availableActions("DISPUTED", "buyer", paid)).toEqual(["withdraw_dispute"]);
+    expect(availableActions("DISPUTED", "admin", paid)).toEqual(["resolve_release", "resolve_partial_refund", "resolve_refund"]);
+    expect(nextStatus("DISPUTED", "resolve_release", "admin", paid)).toBe("COMPLETED");
+    expect(nextStatus("DISPUTED", "resolve_partial_refund", "admin", paid)).toBe("COMPLETED");
+    // A full refund ends REFUNDED even for pay on delivery: the buyer gets their cash back.
+    expect(nextStatus("DISPUTED", "resolve_refund", "admin", pod)).toBe("REFUNDED");
+    expect(nextStatus("DISPUTED", "resolve_refund", "buyer", paid)).toBeNull();
+    // Admins have no say over the normal flow.
+    expect(availableActions("PAID_ESCROW", "admin", paid)).toEqual([]);
   });
 
   it("the supplier's tabs cover every status after payment exactly once", () => {

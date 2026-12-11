@@ -1,8 +1,10 @@
 import { expireBoosts } from "@/server/boosts/purchase";
 import { processAcceptTimeouts, processAutoComplete, type FulfilmentDeps } from "@/server/orders/fulfilment";
-import { notifyPaymentOutcome, notifyPayout, notifyTransition, type NotifyDeps } from "@/server/orders/notify";
+import { notifyPaymentOutcome, notifyPayout, notifyRefund, notifyTransition, type NotifyDeps } from "@/server/orders/notify";
 import { reconcilePayments, type PaymentDeps } from "@/server/payments/flow";
 import { reconcilePayouts } from "@/server/payouts/payouts";
+import { reconcileRefunds } from "@/server/refunds/refunds";
+import type { DbLike } from "@/server/db";
 
 export type JobDeps = PaymentDeps & { notify: NotifyDeps; secret: FulfilmentDeps["secret"] };
 
@@ -11,9 +13,9 @@ function logNotifyError(err: unknown) {
 }
 
 /**
- * Everything that runs on a schedule (every minute): ask the provider about open payments and payouts,
+ * Everything that runs on a schedule (every minute): ask the provider about open payments, payouts and refunds,
  * close expired payment windows (giving stock back), refund orders the supplier didn't accept in time,
- * complete delivered orders nobody disputed, and end boosts whose time is up. Safe to run twice at once:
+ * complete delivered orders nobody disputed, end boosts whose time is up, and reopen paused shops whose date has come. Safe to run twice at once:
  * each payment, payout and order is locked while it's changed and every ledger posting is keyed.
  */
 export async function runScheduledJobs(deps: JobDeps) {
@@ -29,6 +31,18 @@ export async function runScheduledJobs(deps: JobDeps) {
   const payouts = await reconcilePayouts(deps);
   for (const p of payouts) await notifyPayout(deps.notify, p.payoutId).catch(logNotifyError);
 
+  const refunds = await reconcileRefunds(deps);
+  for (const r of refunds) await notifyRefund(deps.notify, r.refundId).catch(logNotifyError);
+
   const boostsExpired = await expireBoosts(deps.db, now);
-  return { ...summary, acceptTimeouts: timedOut.length, autoCompleted: autoCompleted.length, payoutsSettled: payouts.length, boostsExpired };
+  const pausesEnded = await endPauses(deps.db, now);
+  return { ...summary, acceptTimeouts: timedOut.length, autoCompleted: autoCompleted.length, payoutsSettled: payouts.length, refundsSettled: refunds.length, boostsExpired, pausesEnded };
+}
+
+/** Shops and stores paused "until" a date open again by themselves (D64). */
+export async function endPauses(db: DbLike, now: Date) {
+  const reopen = { isPaused: false, pausedUntil: null, pauseMessage: null };
+  const due = { isPaused: true, pausedUntil: { lte: now } };
+  const [suppliers, stores] = await Promise.all([db.supplierProfile.updateMany({ where: due, data: reopen }), db.storefront.updateMany({ where: due, data: reopen })]);
+  return suppliers.count + stores.count;
 }

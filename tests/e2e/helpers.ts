@@ -30,7 +30,17 @@ export async function signIn(page: Page, localPhone: string, next?: string) {
   await page.goto(next ? `/login?next=${encodeURIComponent(next)}` : "/login");
   await page.getByLabel(/phone number/i).fill(localPhone);
   await page.getByRole("button", { name: /send code/i }).click();
-  await expect(page.getByText(/we sent a code to/i)).toBeVisible();
+  // The demo accounts sign in in several specs: if the last code was under a minute ago, wait it out.
+  const sent = page.getByText(/we sent a code to/i);
+  const cooldown = page.getByText(/Too many codes requested\. Try again in \d+s/);
+  await expect(sent.or(cooldown)).toBeVisible();
+  if (await cooldown.isVisible()) {
+    const seconds = Number((await cooldown.textContent())!.match(/(\d+)s/)![1]);
+    expect(seconds, "only the resend cooldown is waited out").toBeLessThanOrEqual(60);
+    await page.waitForTimeout((seconds + 1) * 1000);
+    await page.getByRole("button", { name: /send code/i }).click();
+  }
+  await expect(sent).toBeVisible();
   const code = await readOtp(page.request, toE164(localPhone));
   await page.getByLabel(/6-digit code/i).fill(code);
   await page.getByRole("button", { name: /verify and continue/i }).click();

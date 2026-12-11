@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PaymentPanel } from "@/components/checkout/PaymentPanel";
 import { ConfirmReceived } from "@/components/orders/ConfirmReceived";
+import { RateOrder } from "@/components/orders/RateOrder";
+import { RefundPanel } from "@/components/orders/RefundPanel";
+import { ReportProblem, WithdrawProblem } from "@/components/orders/ReportProblem";
 import { Alert, Badge, Card } from "@/components/ui";
 import { env, isMockPaymentExposed } from "@/lib/env";
 import { formatNaira } from "@/lib/money";
@@ -23,7 +27,9 @@ const dateTime = new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "shor
  */
 export default async function TrackingPage({ params }: PageProps<"/o/[token]">) {
   const { token } = await params;
-  const order = await orderForTracking(db, token, env().AUTH_SECRET);
+  // The report and rating windows depend on the current time: read it at request time, never prerendered.
+  await io();
+  const order = await orderForTracking(db, token, env().AUTH_SECRET, new Date());
   if (!order) notFound();
 
   const pay = order.payment;
@@ -63,6 +69,36 @@ export default async function TrackingPage({ params }: PageProps<"/o/[token]">) 
       )}
 
       {order.canConfirm && <ConfirmReceived token={token} delivered={order.status === "DELIVERED"} />}
+
+      {order.disputeUntil && <ReportProblem token={token} until={dateTime.format(order.disputeUntil)} />}
+
+      {order.dispute && (
+        <Card className="space-y-2" data-testid="dispute">
+          <h2 className="font-bold">The problem you reported</h2>
+          <p>
+            <Badge tone={order.dispute.status === "OPEN" ? "accent" : "neutral"}>{order.dispute.statusLabel}</Badge> {order.dispute.reasonLabel}
+          </p>
+          <p className="text-sm whitespace-pre-line text-stone-700">{order.dispute.details}</p>
+          {order.dispute.resolution && <p className="text-sm text-stone-700">CampusPlug: {order.dispute.resolution}</p>}
+          {order.dispute.canWithdraw && <WithdrawProblem token={token} />}
+        </Card>
+      )}
+
+      {order.refunds.length > 0 && (
+        <RefundPanel
+          token={token}
+          phoneHint={`your phone ending ${order.phoneLast4}`}
+          refunds={order.refunds.map((r) => ({ ...r, sentAt: r.sentAt?.toISOString() ?? null }))}
+        />
+      )}
+
+      {order.rating.canRate && <RateOrder token={token} hasRunner={order.rating.hasRunner} />}
+      {order.rating.rated && (
+        <p className="text-center text-sm text-stone-600">
+          You rated this order {"★".repeat(order.rating.rated.stars)}
+          {"☆".repeat(5 - order.rating.rated.stars)}. Thank you!
+        </p>
+      )}
 
       {waitingForTransfer && (
         <PaymentPanel
@@ -175,7 +211,13 @@ function StatusMessage({ order }: { order: TrackedOrder }) {
   } else if (order.status === "DELIVERED" && order.autoCompleteAt) {
     notes.push(
       <Alert key="delivered" tone="info">
-        Didn&apos;t get it, or something&apos;s wrong? Contact CampusPlug support before {dateTime.format(order.autoCompleteAt)}, when the order completes by itself.
+        The seller says it was delivered. Unless you confirm or report a problem, the order completes by itself on {dateTime.format(order.autoCompleteAt)}.
+      </Alert>,
+    );
+  } else if (order.status === "DISPUTED") {
+    notes.push(
+      <Alert key="disputed" tone="info">
+        CampusPlug is looking into the problem you reported. The seller hasn&apos;t been paid; we&apos;ll text you when it&apos;s decided.
       </Alert>,
     );
   } else if (order.status === "COMPLETED") {
@@ -187,8 +229,7 @@ function StatusMessage({ order }: { order: TrackedOrder }) {
   } else if (order.status === "REFUNDED") {
     notes.push(
       <Alert key="refunded" tone="warning">
-        {order.cancelReason ? `${order.cancelReason}.` : "This order was cancelled."} You&apos;re owed {formatNaira(order.refundedKobo)}; we&apos;ll text you to send it back to
-        you.
+        {order.cancelReason ? `${order.cancelReason}.` : "This order was cancelled."} {formatNaira(order.refundedKobo)} comes back to you: see below.
       </Alert>,
     );
   } else if (order.status === "CANCELLED") {
@@ -202,20 +243,19 @@ function StatusMessage({ order }: { order: TrackedOrder }) {
   if (refund && pay?.issue === "OVERPAID") {
     notes.push(
       <Alert key="over" tone="info">
-        You sent {formatNaira(pay.amountReceivedKobo ?? 0)}, which is {refund} more than the order. We&apos;ll text you to send the extra back.
+        You sent {formatNaira(pay.amountReceivedKobo ?? 0)}, which is {refund} more than the order. It comes back to you: see below.
       </Alert>,
     );
   } else if (refund && pay?.issue === "UNDERPAID") {
     notes.push(
       <Alert key="under" tone="warning">
-        You sent {formatNaira(pay.amountReceivedKobo ?? 0)}, less than the {formatNaira(pay.amountKobo)} needed, so we couldn&apos;t take the order. We&apos;ll text you to
-        send the {refund} back.
+        You sent {formatNaira(pay.amountReceivedKobo ?? 0)}, less than the {formatNaira(pay.amountKobo)} needed, so we couldn&apos;t take the order. The {refund} comes back to you: see below.
       </Alert>,
     );
   } else if (refund && pay?.issue === "LATE") {
     notes.push(
       <Alert key="late" tone="warning">
-        Your {refund} arrived after the account expired and the item had sold out. We&apos;ll text you to send it back.
+        Your {refund} arrived after the account expired and the item had sold out. It comes back to you: see below.
       </Alert>,
     );
   }

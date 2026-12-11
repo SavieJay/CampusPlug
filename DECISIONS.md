@@ -453,3 +453,107 @@ back to the balance. Reversed by the bank after being paid: back to the balance 
   supplier accepts, gives it to a runner and sends it out; the runner enters the buyer's code; the order completes and
   both balances are credited; the supplier and the reseller each add a bank account (name enquiry + SMS code) and
   withdraw, and see the payout paid.
+
+## Milestone 6: Trust and admin
+
+### D59. Disputes
+- **Who and when:** the buyer opens one from the tracking page, only for an order in `DELIVERED` (handed over without
+  the code) and within `disputeWindowHours` (48 h by default) of delivery. An order completed with the buyer's code
+  can't be disputed: reading out the code is the buyer's confirmation (D52). The reasons are: didn't get it, wrong
+  item, damaged, not as described, other, plus a description. Evidence photos aren't built yet; the admin can call
+  both sides (their phone numbers are on the dispute).
+- **Effect:** the order goes to `DISPUTED`, stops auto-completing, and the money stays in escrow (or, for pay on
+  delivery, nothing is settled). The supplier and reseller are texted. The supplier can reply on the order page, and
+  edit the reply, until it's decided. The buyer can withdraw the report: the order completes and settles as normal.
+- **Decision (admins only, with a note both sides see):** *release* (the order completes as if confirmed), *partial
+  refund* of R where 0 < R < total (completes; `refundedKobo` = R), or *full refund* (`REFUNDED`, also for pay on
+  delivery, `cancelReason` "dispute_refunded"). Stock isn't returned: the goods were handed over.
+- **Who pays for a refund** (`splitAfterRefund`): the supplier's share first, then the reseller's, then the platform's.
+  A part-refund is nearly always about the goods, which the supplier sends; the reseller only loses their profit once
+  the supplier's share is gone. Paid orders post one transaction under the order's release key (`release:<id>`, so
+  nothing can also release it): `ESCROW` total → supplier s′, reseller r′, platform p′, `REFUNDS` R, typed
+  `ESCROW_RELEASED`, `PARTIAL_REFUND` or `REFUND`. Pay on delivery: the supplier holds the cash, so
+  `SUPPLIER_BALANCE` (total − s′) → reseller r′, platform p′, `REFUNDS` R (key `pod:<id>`); the balance may go
+  negative, like any pay-on-delivery margin (D21).
+- Every decision is in the order's history and the audit log, in the same transaction as the money.
+
+### D60. Refunds are sent to an account the buyer proves is theirs
+- A `Refund` row is created wherever a refund becomes owed, in the transaction that posts it into `REFUNDS`: order not
+  filled (declined or not accepted in time), dispute, overpaid, underpaid, paid late. Refunds already owed before this
+  milestone were backfilled by the migration.
+- The buyer has no account, and a tracking link may have been forwarded (D44), so the tracking page asks for a bank
+  account, runs a name enquiry, and needs an SMS code sent to the phone that placed the order (OTP purpose
+  `REFUND_ACCOUNT`). The refund is then sent with the provider's transfer API, like a payout.
+- Status `OWED` → `SENDING` → `SENT`. Each attempt gets a fresh reference (`cpr…`) kept while it's in flight, so a
+  retry after a timeout can't pay twice. Failed: back to `OWED` with the reason, and the buyer (or an admin) gives
+  another account. Sent: `REFUNDS` → `BUYER_PAYMENTS` (key `refund:<id>:sent:<attempt>`). Reversed by the bank after
+  being sent: `BUYER_PAYMENTS` → `REFUNDS` and owed again.
+- Transfer webhooks are matched to refunds by reference; the worker reconciles refunds in flight every minute.
+- Admins can send a refund to an account the buyer gave them by phone (name enquiry), record one paid outside the app
+  (e.g. from the provider's dashboard; a note is required and audited), or check one in flight.
+
+### D61. Ratings
+- One rating per completed order, by the buyer on the tracking page, within 30 days of completion: 1–5 stars and an
+  optional comment. The buyer never sees who supplies the product, so the same stars count for the store (reseller)
+  and for the supplier. If a runner delivered it, the buyer can rate the delivery separately (optional).
+- Ratings are stored per target (`RESELLER`, `SUPPLIER`, `RUNNER`; unique per order and target), and the profiles'
+  `ratingSum`/`ratingCount` are updated in the same transaction. A second rating is refused (409).
+- Shown as "★ 4.6 from 12 buyers" on the storefront; suppliers' averages show in the reseller catalogue and to the
+  supplier; runners' in the supplier's runner picker. Ratings can't be edited or removed (yet).
+
+### D62. Badges are computed, never stored
+- Supplier: **Verified supplier** (identity verified, D65) and **Top rated** (5+ ratings averaging 4.5+).
+- Store: **Verified student** (the reseller's account is marked by an admin, who checks a student ID out of band) and
+  **Top rated** (same rule).
+- Store badges show to buyers on the storefront; supplier badges show to resellers in the catalogue (buyers never see
+  the supplier).
+
+### D63. Reports and moderation
+- Anyone (signed in or not) can report a product as listed in a store, or a store, from its page: drugs, weapons,
+  counterfeit, exam materials, scam, offensive, other. Visitors are limited by an HMAC of their IP (10 reports an
+  hour); a repeat report of the same thing by the same person is folded into the first.
+- Admins see open reports grouped by what was reported, most reported first, and close them all at once: *dismiss*,
+  *remove the listing* (`REMOVED` with a note the supplier sees; its boosts are cancelled), or *take the store down*
+  (`suspendedAt`/`suspendedReason`: the store and every link 404, checkout included, until reinstated). Listings the
+  screen held for review (D27) are approved or rejected with a note in the same tab.
+- Suspending a user (Users tab) is separate: it signs them out everywhere and hides their store and listings.
+
+### D64. Store pause
+- Suppliers pause their whole shop from their dashboard, with an optional message and an optional reopen date (up to
+  90 days, reopening at midnight Lagos time). While paused their products can't be ordered from any store and leave
+  the catalogue; orders already placed carry on. The worker reopens shops (and reseller stores) whose date has passed.
+  Pausing one product, or a reseller's store, already existed (M2, M3).
+
+### D65. Supplier identity verification (KYC)
+- Suppliers verify with a BVN or NIN at `/supplier/verify`. A KYC provider looks the number up and the name on record
+  is compared with the account's name: at least two words in common (accents, case and order ignored), or every word
+  of a one-word name. Match: verified at once. No record: rejected. A different name, or a provider that can't say:
+  `PENDING` for an admin, who approves or rejects with a reason (the supplier is texted).
+- Only an HMAC of the number and its last 4 digits are stored, never the number. One number can verify one account
+  (partial unique index on verified checks). 3 checks a day per account.
+- Providers behind one interface (`KYC_PROVIDER`): `mock` (documented test numbers) and `manual` (every check goes to
+  an admin). A real one (Dojah, Smile ID, Prembly/IdentityPass, YouVerify) is a small client against the same interface;
+  which one is an open question for launch (price per lookup, NDPA terms). Production refuses the mock unless
+  `ALLOW_MOCK_PROVIDERS=true`.
+- **Resellers don't need KYC** to withdraw (D57's open point): their earnings are small and come only from completed,
+  paid orders. Revisit if fraud appears; "Verified student" (D62) is the reseller trust signal.
+
+### D66. Admin
+- One area at `/admin` with tabs: overview (GMV for 7 days, 30 days and all time, net of refunds; orders by status;
+  platform balances: escrow, revenue, refunds owed, payouts in transit; queues; the audit log), disputes, refunds,
+  moderation, verification (KYC and runner applications), payouts (open, failed, all, with "check now"), users (search
+  by phone, name, business or store; suspend with a reason, reactivate, mark verified student), campuses (campuses,
+  hostels, pickup points: added and edited, never deleted, since orders point at them; switched off instead), settings
+  (fees, limits, timers, pay on delivery, boost slots, and boost plans). Settings apply to new orders; each order keeps
+  the fee settings it was placed with.
+- Every admin API goes through `adminHandler`: same-origin check, then a signed-in, active user with the `ADMIN` role
+  (401 / 403), before the handler reads anything. A test calls every exported handler under `src/app/api/admin` as
+  signed out, as each other role, as a suspended admin and cross-site, and checks the file wraps each export.
+- Every admin action writes an `AuditLog` row (who, what, which record, before/after or note), in the same
+  transaction as the change. Admins can't suspend themselves or other admins here; admin is granted from the command
+  line (`npm run admin:grant`).
+- Runner applications: any signed-in student with a campus applies from their dashboard; approving gives the `RUNNER`
+  role (D54).
+- Route handlers rethrow Next.js's own control-flow errors (`unstable_rethrow`) before mapping errors to JSON, so a GET
+  handler that reads the session is rendered per request instead of being caught as a 500 at build time.
+- Re-seeding tops demo stock back up (never lowers it), so the demo and the e2e suite can be run again.

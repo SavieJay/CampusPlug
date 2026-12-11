@@ -7,6 +7,10 @@
  *        │ decline / timeout            │ cancel      │ cancel └─► READY_FOR_PICKUP ─┴─► DELIVERED ─► COMPLETED
  *        ▼                              ▼             ▼                │ code at handover ──────────────▲
  *   REFUNDED (paid) or CANCELLED (pay on delivery)                     └─ buyer confirms / 48 h ────────┘
+ *
+ *   DELIVERED ─ buyer reports a problem ─► DISPUTED ─┬─ admin releases, or buyer withdraws ─► COMPLETED
+ *                                                    ├─ admin refunds part ─────────────────► COMPLETED (part refunded)
+ *                                                    └─ admin refunds all ──────────────────► REFUNDED
  */
 
 export type FlowStatus =
@@ -36,9 +40,14 @@ export type OrderAction =
   | "mark_delivered"
   | "buyer_confirm"
   | "auto_complete"
-  | "accept_timeout";
+  | "accept_timeout"
+  | "open_dispute"
+  | "withdraw_dispute"
+  | "resolve_release"
+  | "resolve_partial_refund"
+  | "resolve_refund";
 
-export type FlowActor = "supplier" | "runner" | "buyer" | "system";
+export type FlowActor = "supplier" | "runner" | "buyer" | "system" | "admin";
 
 type Ctx = { deliveryMethod: FlowMethod; paymentMethod: FlowPayment };
 
@@ -68,6 +77,13 @@ const RULES: Record<OrderAction, { from: FlowStatus[]; actors: FlowActor[]; to: 
   mark_delivered: { from: ON_THE_WAY, actors: ["supplier"], to: () => "DELIVERED" },
   buyer_confirm: { from: [...ON_THE_WAY, "DELIVERED"], actors: ["buyer"], to: () => "COMPLETED" },
   auto_complete: { from: ["DELIVERED"], actors: ["system"], to: () => "COMPLETED" },
+  // Disputes (D59): only after "delivered" without a code; the time limit is checked by the server.
+  open_dispute: { from: ["DELIVERED"], actors: ["buyer"], to: () => "DISPUTED" },
+  withdraw_dispute: { from: ["DISPUTED"], actors: ["buyer"], to: () => "COMPLETED" },
+  resolve_release: { from: ["DISPUTED"], actors: ["admin"], to: () => "COMPLETED" },
+  resolve_partial_refund: { from: ["DISPUTED"], actors: ["admin"], to: () => "COMPLETED" },
+  // A full refund ends REFUNDED for pay on delivery too: the buyer paid cash and gets it back (D59).
+  resolve_refund: { from: ["DISPUTED"], actors: ["admin"], to: () => "REFUNDED" },
 };
 
 /** The status an action leads to, or null when that actor can't do it from this status. */
