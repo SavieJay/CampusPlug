@@ -42,6 +42,10 @@ const schema = z
     OPAY_SECRET_KEY: z.string().optional(),
     /** https://testapi.opaycheckout.com (sandbox) or https://liveapi.opaycheckout.com (live). */
     OPAY_BASE_URL: z.string().url().default("https://testapi.opaycheckout.com"),
+    /** For payouts (OPay's v3 merchant API signs bank-list and name-enquiry calls with the public key). */
+    OPAY_PUBLIC_KEY: z.string().optional(),
+    /** OPay's payout API host: http://sandbox-cashierapi.opayweb.com (sandbox) or https://cashierapi.opayweb.com (live). */
+    OPAY_PAYOUT_BASE_URL: z.string().url().default("http://sandbox-cashierapi.opayweb.com"),
     PAYSTACK_SECRET_KEY: z.string().optional(),
     PAYSTACK_BASE_URL: z.string().url().default("https://api.paystack.co"),
     /** Bearer token for /api/cron/run, for hosts that run scheduled jobs over HTTP. Leave empty to disable it. */

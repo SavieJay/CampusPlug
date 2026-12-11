@@ -2,7 +2,11 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { gatewayFetch, koboField, obj, str } from "./http";
 import {
   PaymentGatewayError,
+  type Bank,
   type ParsedWebhook,
+  type PayoutTransferRequest,
+  type PayoutTransferResult,
+  type PayoutTransferStatus,
   type PaymentGateway,
   type TransferAccount,
   type TransferAccountRequest,
@@ -20,7 +24,15 @@ export class OpayPaymentGateway implements PaymentGateway {
   readonly name = "OPAY" as const;
 
   constructor(
-    private readonly config: { merchantId: string; secretKey: string; baseUrl: string; callbackUrl: string },
+    private readonly config: {
+      merchantId: string;
+      secretKey: string;
+      baseUrl: string;
+      callbackUrl: string;
+      /** Payouts only (D56). */
+      publicKey?: string | null;
+      payoutBaseUrl?: string;
+    },
   ) {}
 
   async createTransferAccount(request: TransferAccountRequest): Promise<TransferAccount> {
@@ -103,9 +115,86 @@ export class OpayPaymentGateway implements PaymentGateway {
     };
   }
 
-  /** Signs the exact bytes sent: HMAC-SHA512 of the JSON body with the secret key, as a Bearer token. */
+  // ───────────── Payouts: OPay's v3 merchant API (D56) ─────────────
+  // Written from OPay's official SDKs (opay-sdk-java, opay-sdk-golang, 2021); no current OPay page documents
+  // bank payouts. There is no transfer callback: transfers are followed by polling (reconciliation).
+
+  async listBanks(): Promise<Bank[]> {
+    const data = await this.payoutCall("/api/v3/banks", { countryCode: "NG" }, "public");
+    if (!Array.isArray(data)) throw new PaymentGatewayError("OPay returned no bank list", "OPAY", true);
+    return (data as unknown[]).map(obj).filter((b) => str(b.code) && str(b.name)).map((b) => ({ code: str(b.code)!, name: str(b.name)! }));
+  }
+
+  /**
+   * Name enquiry. Not in OPay's official SDKs: this is the endpoint community clients use, sending the
+   * account number under both names they disagree on. Confirm with OPay before going live (D56).
+   */
+  async resolveAccount(bankCode: string, accountNumber: string): Promise<{ accountName: string } | null> {
+    let data: unknown;
+    try {
+      data = await this.payoutCall("/api/v3/verification/accountNumber/resolve", { bankAccountNo: accountNumber, bankAccountNumber: accountNumber, bankCode, countryCode: "NG" }, "public");
+    } catch (err) {
+      if (err instanceof PaymentGatewayError && !err.retryable) return null;
+      throw err;
+    }
+    const name = str(obj(data).accountName);
+    return name ? { accountName: name } : null;
+  }
+
+  async sendTransfer(request: PayoutTransferRequest): Promise<PayoutTransferResult> {
+    const data = await this.payoutCall(
+      "/api/v3/transfer/toBank",
+      {
+        reference: request.reference,
+        amount: String(request.amountKobo), // kobo, as a string (SDK docs)
+        currency: "NGN",
+        country: "NG",
+        reason: request.narration,
+        // nameCheck "yes": OPay refuses the transfer if the account name no longer matches.
+        receiver: { bankCode: request.bankCode, bankAccountNumber: request.accountNumber, name: request.accountName, nameCheck: "yes" },
+      },
+      "signed",
+    );
+    return opayTransferResult(obj(data));
+  }
+
+  async verifyTransfer(reference: string): Promise<PayoutTransferResult> {
+    let data: unknown;
+    try {
+      data = await this.payoutCall("/api/v3/transfer/status/toBank", { reference }, "signed");
+    } catch (err) {
+      // No stable "not found" code is documented; a non-retryable error that mentions it counts as not found.
+      if (err instanceof PaymentGatewayError && !err.retryable && /not\s*(exist|found)|search order error|\b96\b/i.test(err.message)) {
+        return { status: "not_found", providerTransferCode: null };
+      }
+      throw err;
+    }
+    return opayTransferResult(obj(data));
+  }
+
+  private async payoutCall(path: string, payload: Record<string, unknown>, auth: "public" | "signed"): Promise<unknown> {
+    if (!this.config.payoutBaseUrl || (auth === "public" && !this.config.publicKey)) {
+      throw new PaymentGatewayError("OPay payouts need OPAY_PUBLIC_KEY and OPAY_PAYOUT_BASE_URL", "OPAY", false);
+    }
+    const body = sortedJson(payload);
+    const token = auth === "public" ? this.config.publicKey! : createHmac("sha512", this.config.secretKey).update(body).digest("hex");
+    const { json } = await gatewayFetch("OPAY", `${this.config.payoutBaseUrl}${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, MerchantId: this.config.merchantId, "Content-Type": "application/json" },
+      body,
+    });
+    const res = obj(json);
+    const code = str(res.code);
+    if (code !== "00000") throw new PaymentGatewayError(`OPay error ${code ?? "?"}: ${str(res.message) ?? "unknown"}`, "OPAY", code === "09" || code === "90");
+    return res.data;
+  }
+
+  /**
+   * Signs the exact bytes sent: HMAC-SHA512 of the JSON body with the secret key, as a Bearer token. OPay
+   * asks for the keys sorted alphabetically before signing, so the body is serialised that way.
+   */
   private async call(path: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const body = JSON.stringify(payload);
+    const body = sortedJson(payload);
     const signature = createHmac("sha512", this.config.secretKey).update(body).digest("hex");
     const { json } = await gatewayFetch("OPAY", `${this.config.baseUrl}${path}`, {
       method: "POST",
@@ -128,3 +217,27 @@ const OPAY_STATUS: Record<string, VerifiedStatus> = {
   FAIL: "failed",
   CLOSE: "expired",
 };
+
+/** Compact JSON with keys sorted alphabetically at every level, as OPay signs it. */
+export function sortedJson(value: unknown): string {
+  const sort = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(sort) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort((v as Record<string, unknown>)[k])])) : v;
+  return JSON.stringify(sort(value));
+}
+
+// Transfers report SUCCESSFUL/FAILED/CLOSED; collections use SUCCESS/FAIL/CLOSE. Accept both spellings.
+const OPAY_TRANSFER_STATUS: Record<string, PayoutTransferStatus> = {
+  INITIAL: "pending",
+  PENDING: "pending",
+  SUCCESSFUL: "succeeded",
+  SUCCESS: "succeeded",
+  FAILED: "failed",
+  FAIL: "failed",
+  CLOSED: "failed",
+  CLOSE: "failed",
+};
+
+function opayTransferResult(data: Record<string, unknown>): PayoutTransferResult {
+  const status = OPAY_TRANSFER_STATUS[str(data.status) ?? ""] ?? "pending";
+  return { status, providerTransferCode: str(data.orderNo), failureReason: status === "failed" ? (str(data.failureReason) ?? "Failed") : null };
+}

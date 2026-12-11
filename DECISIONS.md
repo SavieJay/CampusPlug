@@ -362,3 +362,94 @@ placed, paid, cancelled or owes money back (one `Notification` row per text; a f
 With the mock provider (outside production, or with `ALLOW_MOCK_OUTBOX` on a demo build) the payment panel shows
 "Pretend to pay (test mode)". It calls `/api/dev/payments/simulate`, which makes a mock transfer and feeds its signed
 webhook through the same code path a real provider's takes. Both disappear with a real provider.
+
+## Milestone 5: Fulfilment and payouts
+
+### D51. The order state machine lives in one table
+`src/lib/order-flow.ts` lists every action (accept, decline, pack, dispatch, cancel, deliver with code, mark delivered,
+buyer confirm, auto-complete, accept timeout), the statuses it can start from, who may take it, and where it leads. The
+server enforces it and the pages ask it which buttons to show, so they can't disagree. Each change locks the order row,
+re-checks the table, updates the order guarded on the status it read, writes an `OrderEvent` and posts its money, all in
+one transaction: two taps at once (accept and decline) can't both win (409 for the loser). Choices made:
+- **Packing is optional.** A supplier can send an order straight after accepting.
+- **Dispatch** leads to `READY_FOR_PICKUP` for pickup-point orders and `OUT_FOR_DELIVERY` otherwise. A
+  supplier-arranged delivery (another campus) needs a note on how it was sent (courier, waybill number); the buyer sees it.
+- **Backing out:** before accepting, the supplier declines; after accepting, they can cancel until it's sent out, not
+  after. Either way the stock goes back and a paid order is `REFUNDED` (escrow → `REFUNDS`, owed to the buyer and sent
+  with Milestone 6's refunds); a pay-on-delivery order is `CANCELLED`, with nothing to give back.
+- **The buyer can confirm** from the tracking page as soon as the order is on its way, not only after "delivered":
+  they may already have it.
+- Unpaid transfer orders that expired (`CANCELLED` without payment) were never the seller's: suppliers and resellers
+  don't see them.
+
+### D52. The delivery code
+The 6-digit code is derived from the order id with `AUTH_SECRET` (HMAC), and only an HMAC of it is stored. That lets the
+tracking page show it again (until handover) without keeping it in the database. It's texted to the buyer when the
+supplier accepts, first in the message so phones offer to copy it. The supplier or the assigned runner enters it at
+handover; the right code completes the order at once (D16, PLAN open question 1). Wrong codes are counted on the order:
+after 5 the code is locked, and the supplier marks the order delivered instead, so the buyer confirms it (or it
+auto-completes). Changing `AUTH_SECRET` changes every code still out; the old ones stop working.
+
+### D53. Timeouts: 24 hours to accept, 48 hours to complete
+A paid order not accepted within `acceptTimeoutHours` (new platform setting, 24 by default) of payment is refunded; a
+pay-on-delivery order, 24 hours after it was placed, is cancelled. Buyer, reseller and supplier are told. A delivered
+order nobody confirmed or disputed completes `autoCompleteHours` (48) after it was marked delivered, and the buyer gets
+a "complete" text. Both run in the worker (or the cron call), one order at a time through the same transition code.
+
+### D54. Runners
+On an on-campus order (pickup point or hostel delivery), once accepted and until it's handed over, the supplier can give
+it to an approved, available runner on the order's campus (or take it back). The runner is texted and sees, on
+`/runner`, the item, where to collect it, the buyer's name and phone and where to deliver, and a box for the buyer's code.
+That's all a runner can do with an order; marking it delivered without a code stays with the supplier. Runners need an
+approved `RunnerProfile`; approving runners is admin work (Milestone 6), and the demo has one (Segun, 0800 000 0006).
+Runner pay is between the supplier and the runner for now. Resellers see their sales and earnings, never the buyer's phone.
+
+### D55. Changing the payout account needs an SMS code
+Saving a bank account runs a name enquiry first (the user sees the account holder's name), then needs a fresh 6-digit
+code sent to the user's own phone (new OTP purpose `BANK_ACCOUNT`, same limits as sign-in). Someone holding an unlocked,
+signed-in phone still can't redirect the earnings to their own account without also reading that phone's SMS. Each
+user has one default account; saving another makes it the default.
+
+### D56. Payout providers
+Payouts go out through the provider that collects payments (PLAN §4), via four new `PaymentGateway` methods: list banks,
+resolve an account, send a transfer, check a transfer.
+- **Paystack Transfers:** a transfer recipient is created once per account and reused; transfer references are
+  lowercase (Paystack requires it). `transfer.success`, `transfer.failed` and `transfer.reversed` webhooks arrive at the
+  same webhook URL as payments and are matched to the payout by reference; the status is then fetched from Paystack, as
+  for payments. A transfer waiting for an OTP in the Paystack dashboard stays pending: turn OTP off for API transfers.
+- **OPay:** OPay's current docs don't cover payouts. The client uses the transfer-to-bank, transfer status and bank list
+  endpoints of OPay's v3 merchant API as its official SDKs (2021) use them (`OPAY_PAYOUT_BASE_URL`, default the sandbox;
+  bank list and name enquiry authorised with `OPAY_PUBLIC_KEY`, transfers signed with the secret key). The name enquiry
+  endpoint isn't in the SDKs; it's the one community clients use. OPay sends no callback for transfers, so OPay payouts
+  are followed by polling. **Confirm all of this with OPay before going live**, along with the points in D47.
+- Requests to OPay are now signed over JSON with keys sorted alphabetically, as OPay's signing guide asks. This changes
+  the M4 payment client too (the bytes sent and signed are the same object, only the key order differs).
+- **Mock:** a test bank list (real CBN codes) and test accounts: numbers starting `000` don't resolve; ending `9999`
+  fail; ending `8888` stay pending until settled; anything else is paid at once.
+
+### D57. Payouts: money leaves the balance first
+A withdrawal takes the amount out of the balance in the same transaction that records it (balance →
+`PAYOUTS_IN_TRANSIT`), then asks the provider to send it. Paid: `PAYOUTS_IN_TRANSIT` → `BUYER_PAYMENTS`. Failed:
+back to the balance. Reversed by the bank after being paid: back to the balance too (`BUYER_PAYMENTS` → balance).
+- Balances are checked under a per-user Postgres advisory lock (also taken by boost-from-balance), and a partial
+  unique index allows one open payout per user and source, so two taps can't spend the same naira twice.
+- Each payout has a fixed reference sent with every attempt: a timeout leaves it `REQUESTED`, and reconciliation asks
+  again with the same reference, which can't pay twice. A refused request is checked with the provider before the
+  money goes back.
+- Rules: minimum ₦1,000 (`minPayoutKobo`), no fee, one withdrawal at a time per balance, any amount up to what's
+  available. **Supplier earnings need verified identity** (`kycStatus = VERIFIED`); the KYC flow itself is Milestone 6,
+  and the demo suppliers are seeded as verified. Resellers can withdraw without KYC for now (open for Milestone 6). A
+  supplier balance that's negative after pay-on-delivery orders simply has nothing to withdraw.
+- Open payouts are reconciled every minute by the worker; users are texted when a payout is paid, fails or is reversed.
+
+### D58. Boost from balance, notifications, and the definition of done
+- **Boost from balance:** the product page's boost card offers "My earnings" when the supplier's available balance
+  covers the plan. It starts at once (or after the running boost) and posts `SUPPLIER_BALANCE` → `PLATFORM_REVENUE`.
+- **Notifications:** texts for every step a person has to know about (accepted with the delivery code, sent out or ready
+  for pickup, delivered, completed with earnings, refunded or cancelled, runner assigned, payout paid or failed). Each is
+  a `Notification` row; an SMS failure never undoes the order change. An in-app notifications page isn't built.
+- **Definition of done** (the end-to-end test, `tests/e2e/fulfilment.spec.ts`): the original brief's definition wasn't
+  in the repository, so it's taken to be the full money loop: a buyer orders from a reseller's link and pays; the
+  supplier accepts, gives it to a runner and sends it out; the runner enters the buyer's code; the order completes and
+  both balances are credited; the supplier and the reseller each add a bank account (name enquiry + SMS code) and
+  withdraw, and see the payout paid.

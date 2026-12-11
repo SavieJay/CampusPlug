@@ -1,8 +1,9 @@
 /**
  * The background worker (PLAN §1): runs the scheduled jobs every minute until stopped.
  *   npm run worker
- * Checks open payments with the provider, closes expired payment windows (stock goes back), ends
- * boosts. On hosts without a long-running process, call POST /api/cron/run instead (see .env.example).
+ * Checks open payments and payouts with the provider, closes expired payment windows (stock goes back),
+ * refunds orders not accepted in time, completes delivered orders, ends boosts. On hosts without a
+ * long-running process, call POST /api/cron/run instead (see .env.example).
  */
 import "dotenv/config";
 import { env } from "../src/lib/env";
@@ -16,7 +17,7 @@ const INTERVAL_MS = 60_000;
 async function main() {
   const e = env();
   const db = createDbClient();
-  const deps = { db, gateway: createPaymentGateway(e), notify: { db, sms: createSmsProvider(e), appUrl: e.APP_URL } };
+  const deps = { db, gateway: createPaymentGateway(e), secret: e.AUTH_SECRET, notify: { db, sms: createSmsProvider(e), appUrl: e.APP_URL } };
   let stopping = false;
   const stop = () => {
     stopping = true;
@@ -28,7 +29,7 @@ async function main() {
     const started = Date.now();
     try {
       const result = await runScheduledJobs(deps);
-      if (result.checked || result.boostsExpired || result.errors) console.info("[worker]", JSON.stringify(result));
+      if (result.checked || result.boostsExpired || result.errors || result.acceptTimeouts || result.autoCompleted || result.payoutsSettled) console.info("[worker]", JSON.stringify(result));
     } catch (err) {
       console.error("[worker] run failed:", err);
     }

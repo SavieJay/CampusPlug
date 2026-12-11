@@ -112,7 +112,7 @@ test.describe("Milestone 2: supplier side", () => {
     await expect(page.getByText("Delivery settings saved.")).toBeVisible();
     await expectNoHorizontalScroll(page);
 
-    await page.getByRole("link", { name: "← Supplier dashboard" }).click();
+    await page.getByRole("navigation", { name: "Supplier" }).getByRole("link", { name: "Products" }).click();
     await expect(page.getByText(/hostel or department · UNILAG/)).toBeVisible();
     await expect(page.getByText("₦350")).toBeVisible();
     await expect(page.getByText(/another campus or off campus · LASU/)).toBeVisible();

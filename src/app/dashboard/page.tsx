@@ -17,6 +17,8 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
   const tiles: { href: string; title: string; body: string; tone: "brand" | "plain" }[] = [];
   if (hasRole(user, "SUPPLIER")) tiles.push({ href: "/supplier", title: "Supplier dashboard", body: "Orders to fulfil, stock and earnings", tone: "brand" });
   if (hasRole(user, "RESELLER")) tiles.push({ href: "/reseller", title: "My store", body: "Share products and track your profit", tone: "brand" });
+  if (hasRole(user, "RUNNER")) tiles.push({ href: "/runner", title: "Deliveries", body: "Orders to deliver and the buyer's code at handover", tone: "brand" });
+  if (hasRole(user, "SUPPLIER") || hasRole(user, "RESELLER")) tiles.push({ href: "/payouts", title: "Payouts", body: "Withdraw your earnings to your bank", tone: "plain" });
   if (hasRole(user, "ADMIN")) tiles.push({ href: "/admin", title: "Admin", body: "Campuses, verification, moderation", tone: "brand" });
   if (!hasRole(user, "RESELLER"))
     tiles.push({ href: "/onboarding?add=reseller", title: t("dashboard.becomeReseller"), body: "No stock and no upfront money. Earn on every order.", tone: "plain" });

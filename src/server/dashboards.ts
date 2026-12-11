@@ -1,13 +1,12 @@
 import { koboFromDb } from "@/lib/money";
+import { IN_DELIVERY_STATUSES, SUPPLIER_TODO_STATUSES } from "@/lib/order-flow";
 import { optionBaseKobo, sellingPriceRange, unitMarginKobo, unitTakeHomeKobo } from "@/lib/pricing";
 import type { DbLike } from "@/server/db";
 import { userBalanceKobo } from "@/server/ledger/balances";
 import { listSupplierProducts } from "@/server/catalogue/products";
 
-/** Orders a supplier still has to act on (PLACED: pay on delivery, waiting for them to accept). */
-const SUPPLIER_TODO = ["PLACED", "PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED"] as const;
 /** Orders still in progress whose earnings aren't paid out yet (shows as "pending" earnings). */
-const IN_ESCROW = ["PLACED", "PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED", "OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "DELIVERED", "DISPUTED"] as const;
+const IN_ESCROW = [...SUPPLIER_TODO_STATUSES, ...IN_DELIVERY_STATUSES];
 export const LOW_STOCK_THRESHOLD = 3;
 
 export async function supplierOverview(db: DbLike, userId: string) {
@@ -18,7 +17,7 @@ export async function supplierOverview(db: DbLike, userId: string) {
   if (!profile) return null;
 
   const [ordersToFulfil, lowStock, available, pendingPayouts, products, deliveryRates] = await Promise.all([
-    db.order.count({ where: { supplierId: profile.id, status: { in: [...SUPPLIER_TODO] } } }),
+    db.order.count({ where: { supplierId: profile.id, status: { in: SUPPLIER_TODO_STATUSES } } }),
     db.productVariant.count({
       where: { isActive: true, stock: { lte: LOW_STOCK_THRESHOLD }, product: { supplierId: profile.id, status: "ACTIVE" } },
     }),
@@ -99,7 +98,7 @@ export async function resellerOverview(db: DbLike, userId: string) {
 
   const [config, pending, available, paidOut, ordersCount] = await Promise.all([
     db.platformConfig.findUniqueOrThrow({ where: { id: 1 }, select: { platformFeeBps: true } }),
-    db.order.aggregate({ where: { resellerId: profile.id, status: { in: [...IN_ESCROW] } }, _sum: { resellerEarningsKobo: true } }),
+    db.order.aggregate({ where: { resellerId: profile.id, status: { in: IN_ESCROW } }, _sum: { resellerEarningsKobo: true } }),
     userBalanceKobo(db, userId, "RESELLER_BALANCE"),
     db.payout.aggregate({ where: { userId, source: "RESELLER", status: "PAID" }, _sum: { amountKobo: true } }),
     db.order.count({ where: { resellerId: profile.id, status: { notIn: ["PENDING_PAYMENT", "CANCELLED", "REFUNDED"] } } }),

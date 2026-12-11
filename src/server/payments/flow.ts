@@ -3,6 +3,7 @@ import { randomShortCode } from "@/lib/crypto";
 import { AppError } from "@/server/errors";
 import type { Db } from "@/server/db";
 import { gatewayFor, type PaymentGateway } from "@/server/providers/payments";
+import { checkPayout, type PayoutOutcome } from "@/server/payouts/payouts";
 import { applyVerifiedPayment, cancelOrder, EXPIRY_GRACE_MS, expireInTx, lockPayment, type SettleOutcome } from "./settle";
 
 export type PaymentDeps = { db: Db; gateway: PaymentGateway; now?: () => Date };
@@ -130,11 +131,11 @@ export async function reconcilePayments(deps: PaymentDeps, opts: { limit?: numbe
   return { summary, outcomes };
 }
 
-export type WebhookResult = { status: number; body: Record<string, unknown>; outcome?: SettleOutcome };
+export type WebhookResult = { status: number; body: Record<string, unknown>; outcome?: SettleOutcome; payout?: { payoutId: string; outcome: PayoutOutcome } };
 
 /**
  * A provider's webhook (PLAN §4): check the signature, store the event once (a replay is a no-op), then
- * ask the provider about the payment before any money moves. Errors leave the event unprocessed and
+ * ask the provider about the payment (or, for transfer events, the payout) before any money moves. Errors leave the event unprocessed and
  * return 500, so the provider retries and the retry is processed.
  */
 export async function handlePaymentWebhook(deps: PaymentDeps, rawBody: string, headers: Headers): Promise<WebhookResult> {
@@ -169,8 +170,12 @@ export async function handlePaymentWebhook(deps: PaymentDeps, rawBody: string, h
   try {
     const payment = parsed.reference ? await db.payment.findUnique({ where: { reference: parsed.reference }, select: { id: true } }) : null;
     const outcome = payment ? await checkPayment(deps, payment.id) : undefined;
-    await db.webhookEvent.update({ where: { id: event.id }, data: { processedAt: deps.now?.() ?? new Date(), error: payment ? null : "no matching payment" } });
-    return { status: 200, body: { ok: true }, outcome };
+    // Transfer events (payouts) carry our lowercase payout reference instead.
+    const payoutRow = !payment && parsed.reference ? await db.payout.findUnique({ where: { reference: parsed.reference }, select: { id: true } }) : null;
+    const payout = payoutRow ? { payoutId: payoutRow.id, outcome: await checkPayout(deps, payoutRow.id) } : undefined;
+    const matched = Boolean(payment || payoutRow);
+    await db.webhookEvent.update({ where: { id: event.id }, data: { processedAt: deps.now?.() ?? new Date(), error: matched ? null : "no matching payment or payout" } });
+    return { status: 200, body: { ok: true }, outcome, payout };
   } catch (err) {
     await db.webhookEvent.update({ where: { id: event.id }, data: { error: (err as Error).message.slice(0, 500) } });
     console.error(`[webhooks] ${gateway.name} ${parsed.eventKey} failed:`, (err as Error).message);

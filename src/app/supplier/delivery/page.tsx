@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { DeliverySettingsForm } from "@/components/supplier/DeliverySettingsForm";
+import { SupplierTabs } from "@/components/supplier/SupplierTabs";
 import { Alert, PageTitle } from "@/components/ui";
 import { koboToNairaInput } from "@/lib/money";
 import { requireArea } from "@/server/auth/current";
@@ -27,9 +27,7 @@ export default async function DeliverySettingsPage() {
 
   return (
     <div>
-      <Link href="/supplier" className="mb-2 inline-block text-sm font-semibold text-brand-700">
-        ← Supplier dashboard
-      </Link>
+      <SupplierTabs active="delivery" />
       <PageTitle title="Delivery settings" subtitle="You arrange every delivery and set what it costs." />
       <Alert tone="info" className="mb-5">
         The fee is added to the buyer&apos;s total at checkout. You receive it with your price once the buyer confirms delivery.

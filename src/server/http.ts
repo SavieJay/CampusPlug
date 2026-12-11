@@ -81,3 +81,10 @@ export async function requireApiArea(area: Area): Promise<SessionUser> {
   if (!canAccessArea(user, area)) throw new AppError("forbidden", "You don't have access to this", 403);
   return user;
 }
+
+/** Suppliers and resellers: the people with earnings to withdraw. */
+export async function requireApiEarner(): Promise<SessionUser> {
+  const user = await requireApiUser();
+  if (!canAccessArea(user, "supplier") && !canAccessArea(user, "reseller")) throw new AppError("forbidden", "You don't have access to this", 403);
+  return user;
+}

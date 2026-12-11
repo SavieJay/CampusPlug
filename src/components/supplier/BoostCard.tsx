@@ -16,10 +16,14 @@ function duration(hours: number) {
   return hours % 24 === 0 ? `${hours / 24} day${hours === 24 ? "" : "s"}` : `${hours} hours`;
 }
 
-/** "Boost this product": pick a plan and pay by transfer. A new boost starts when the current one ends. */
-export function BoostCard({ productId, live, plans, boosts }: { productId: string; live: boolean; plans: Plan[]; boosts: Boost[] }) {
+/**
+ * "Boost this product": pick a plan and pay by transfer or from available earnings. A new boost starts
+ * when the current one ends.
+ */
+export function BoostCard({ productId, live, plans, boosts, availableKobo }: { productId: string; live: boolean; plans: Plan[]; boosts: Boost[]; availableKobo: Kobo }) {
   const router = useRouter();
   const [planId, setPlanId] = useState(plans[0]?.id ?? "");
+  const [payFrom, setPayFrom] = useState<"transfer" | "balance">("transfer");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const plan = plans.find((p) => p.id === planId);
@@ -29,14 +33,19 @@ export function BoostCard({ productId, live, plans, boosts }: { productId: strin
   async function buy() {
     setBusy(true);
     setError(null);
-    const res = await api<{ url: string }>(`/api/supplier/products/${productId}/boosts`, { method: "POST", json: { planId } });
+    const res = await api<{ url: string }>(`/api/supplier/products/${productId}/boosts`, { method: "POST", json: { planId, payFrom } });
     if (!res.ok) {
       setBusy(false);
       setError(res.error.details?.fields?.planId ?? res.error.message);
       return;
     }
     router.push(res.data.url);
+    if (payFrom === "balance") {
+      router.refresh();
+      setBusy(false);
+    }
   }
+  const canUseBalance = plan ? availableKobo >= plan.priceKobo : false;
 
   return (
     <Card className="space-y-3">
@@ -80,9 +89,32 @@ export function BoostCard({ productId, live, plans, boosts }: { productId: strin
               </label>
             ))}
           </fieldset>
+          {availableKobo > 0 && (
+            <fieldset className="space-y-1">
+              <legend className="text-sm font-semibold text-stone-700">Pay with</legend>
+              <label className="flex min-h-11 items-center gap-3">
+                <input type="radio" name="payFrom" value="transfer" checked={payFrom === "transfer"} onChange={() => setPayFrom("transfer")} className="size-5 accent-brand-600" />
+                Bank transfer
+              </label>
+              <label className="flex min-h-11 items-center gap-3">
+                <input
+                  type="radio"
+                  name="payFrom"
+                  value="balance"
+                  checked={payFrom === "balance"}
+                  disabled={!canUseBalance}
+                  onChange={() => setPayFrom("balance")}
+                  className="size-5 accent-brand-600"
+                />
+                <span>
+                  My earnings <span className="text-sm text-stone-500">({formatNaira(availableKobo)} available)</span>
+                </span>
+              </label>
+            </fieldset>
+          )}
           {error && <Alert tone="error">{error}</Alert>}
-          <Button type="button" block disabled={busy || !plan} onClick={() => void buy()}>
-            {busy ? "Please wait…" : plan ? `Boost for ${formatNaira(plan.priceKobo)}` : "Boost"}
+          <Button type="button" block disabled={busy || !plan || (payFrom === "balance" && !canUseBalance)} onClick={() => void buy()}>
+            {busy ? "Please wait…" : plan ? `${payFrom === "balance" ? "Pay" : "Boost for"} ${formatNaira(plan.priceKobo)}${payFrom === "balance" ? " from earnings" : ""}` : "Boost"}
           </Button>
           {boosts.some((b) => b.status === "ACTIVE") && <p className="text-xs text-stone-500">A new boost starts when the current one ends.</p>}
         </>

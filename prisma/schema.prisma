@@ -43,6 +43,8 @@ enum OtpPurpose {
   LOGIN
   CHECKOUT
   ORDER_ACCESS
+  /// Step-up check before a payout bank account is added or changed (D55).
+  BANK_ACCOUNT
 }
 
 enum OtpChannel {
@@ -686,6 +688,8 @@ model Order {
 
   /// HMAC of the delivery code the buyer reads out at handover.
   deliveryCodeHash String?
+  /// Wrong delivery codes entered; at 5 the code stops working and the buyer confirms instead (D52).
+  deliveryCodeAttempts Int @default(0)
   paymentExpiresAt DateTime?
   paidAt           DateTime?
   acceptedAt       DateTime?
@@ -718,6 +722,7 @@ model Order {
   @@index([resellerId, status])
   @@index([buyerPhone])
   @@index([status, autoCompleteAt])
+  @@index([runnerId, status])
 }
 
 model OrderItem {
@@ -904,6 +909,8 @@ model Payout {
   reference            String          @unique
   providerTransferCode String?
   failureReason        String?
+  /// Last time the provider was asked about this transfer (reconciliation).
+  lastCheckedAt        DateTime?
   requestedAt          DateTime        @default(now())
   processedAt          DateTime?
   paidAt               DateTime?
@@ -1061,6 +1068,8 @@ model PlatformConfig {
   platformFeeBps         Int      @default(1000)
   minPayoutKobo          Int      @default(100000)
   autoCompleteHours      Int      @default(48)
+  /// Hours a supplier has to accept a paid (or pay-on-delivery) order before it's refunded or cancelled.
+  acceptTimeoutHours     Int      @default(24)
   disputeWindowHours     Int      @default(48)
   paymentTimeoutMinutes  Int      @default(30)
   maxOrderKobo           Int      @default(50000000)

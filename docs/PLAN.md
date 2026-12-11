@@ -27,7 +27,7 @@ PostgreSQL through Prisma. A background worker (same codebase, separate process)
     payments/         settle verified payments, webhooks, reconcile   (M4)
     boosts/           boost purchases and expiry                      (M4)
     jobs/             scheduled jobs run by the worker or cron call   (M4)
-    payouts/          balances, transfer requests                     (M5)
+    payouts/          bank accounts, withdrawals, transfer tracking   (M5)
     providers/        interfaces + mock/real implementations
        sms/      mock · Termii (SMS + WhatsApp) · Africa's Talking
        payments/ mock · OPay · Paystack                               (M4)
@@ -184,6 +184,8 @@ pending_payment ─► paid_escrow ─► supplier_accepted ─► packed ─┬
 - **No code at handover:** the order sits in `delivered`. The buyer confirms on the tracking page or opens a
   dispute within 48 h; otherwise it auto-completes.
 - Unpaid orders are cancelled when the virtual account expires and their reserved stock is restored.
+- A paid order the supplier doesn't accept within 24 h is refunded; a pay-on-delivery one is cancelled (D53).
+  The full table of actions, statuses and who may take each is `src/lib/order-flow.ts` (D51).
 
 ## 6. Milestones
 
@@ -195,7 +197,7 @@ Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS 
 | 2 | **Supplier side** ✅ | Product CRUD, variants & stock, pay-on-delivery toggle, client-side WebP compression + server validation/resizing, storage provider (local + S3-compatible), delivery rate settings | Done |
 | 3 | **Reseller side** ✅ | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator (any profit, take-home after the 10% fee), "My store", storefront, WhatsApp share, image card. Also a read-only buyer product page per share link (pulled forward from M4, D35) | Done |
 | 4 | **Checkout & payments** ✅ | Variant picker and "Order" on the product page, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Done (D42–D50) |
-| 5 | **Fulfilment & payouts** | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | State-machine tests; **end-to-end Playwright test of the definition of done** |
+| 5 | **Fulfilment & payouts** ✅ | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | Done (D51–D58) |
 | 6 | **Trust & admin** | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Refund ledger tests; admin authorization tests |
 | 7 | **Polish** | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Lighthouse report committed; security checklist in README |
 

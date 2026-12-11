@@ -11,6 +11,7 @@ import { boostPlans, productBoosts } from "@/server/boosts/purchase";
 import { getProductForEdit, supplierForUser } from "@/server/catalogue/products";
 import { categoriesForForm, podTerms, PRODUCT_NOTICES, STATUS_BADGE, toFormValues } from "@/server/catalogue/supplier-pages";
 import { db } from "@/server/db";
+import { userBalanceKobo } from "@/server/ledger/balances";
 
 export const metadata: Metadata = { title: "Edit product" };
 
@@ -19,7 +20,13 @@ export default async function EditProductPage({ params, searchParams }: PageProp
   const [{ id }, query, supplier] = await Promise.all([params, searchParams, supplierForUser(db, user.id)]);
   const product = await getProductForEdit(db, supplier.id, id);
   if (!product || product.status === "REMOVED") notFound();
-  const [categories, pod, plans, boosts] = await Promise.all([categoriesForForm(db), podTerms(db), boostPlans(db), productBoosts(db, supplier.id, product.id)]);
+  const [categories, pod, plans, boosts, availableKobo] = await Promise.all([
+    categoriesForForm(db),
+    podTerms(db),
+    boostPlans(db),
+    productBoosts(db, supplier.id, product.id),
+    userBalanceKobo(db, user.id, "SUPPLIER_BALANCE"),
+  ]);
   const notice = typeof query.notice === "string" ? PRODUCT_NOTICES[query.notice] : undefined;
   const badge = STATUS_BADGE[product.status];
   const status = product.status as "DRAFT" | "PENDING_REVIEW" | "ACTIVE" | "PAUSED";
@@ -38,6 +45,7 @@ export default async function EditProductPage({ params, searchParams }: PageProp
         productId={product.id}
         live={product.status === "ACTIVE"}
         plans={plans}
+        availableKobo={availableKobo}
         boosts={boosts.map((b) => ({ id: b.id, status: b.status as "ACTIVE" | "PENDING_PAYMENT", endsAt: b.endsAt?.toISOString() ?? null, planName: b.plan.name }))}
       />
       <PhotoManager productId={product.id} initial={product.images.map((i) => ({ id: i.id, url: i.url, thumbUrl: i.thumbUrl }))} />

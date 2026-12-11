@@ -55,7 +55,9 @@ export default async function ResellerPage() {
 
       <section aria-label="Earnings" className="grid grid-cols-3 gap-2">
         <Stat label="Pending" value={formatNaira(data.pendingKobo)} hint="In escrow" />
-        <Stat label="Available" value={formatNaira(data.availableKobo)} hint="Ready to withdraw" />
+        <Link href="/payouts" className="block rounded-2xl hover:ring-2 hover:ring-brand-500">
+          <Stat label="Available" value={formatNaira(data.availableKobo)} hint="Withdraw →" />
+        </Link>
         <Stat label="Paid out" value={formatNaira(data.paidOutKobo)} />
       </section>
 

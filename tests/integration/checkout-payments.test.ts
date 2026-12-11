@@ -169,15 +169,9 @@ describe("placing an order", () => {
 
   it("gives the stock back and cancels the order when the transfer can't be started", async () => {
     const s = await shop();
-    const failing: PaymentGateway = {
-      name: "MOCK",
-      createTransferAccount: async () => {
-        throw new Error("provider down");
-      },
-      verify: async () => {
-        throw new Error("unused");
-      },
-      parseWebhook: () => ({ valid: false, reason: "unused" }),
+    const failing = new MockPaymentGateway(secret);
+    failing.createTransferAccount = async () => {
+      throw new Error("provider down");
     };
     const d = setup(failing);
     const phone = randomPhone();
@@ -234,7 +228,7 @@ describe("payments", () => {
     expect(await db.payment.findUniqueOrThrow({ where: { id: payment.id } })).toMatchObject({ status: "SUCCEEDED", amountReceivedKobo: 560_000, refundDueKobo: 0, issue: null });
     expect(await postings(payment.id)).toEqual({ BUYER_PAYMENTS: 560_000, ESCROW: -560_000 });
 
-    const tracked = await orderForTracking(db, placed.trackingToken);
+    const tracked = await orderForTracking(db, placed.trackingToken, secret);
     expect(tracked).toMatchObject({ status: "PAID_ESCROW", statusLabel: "Paid", totalKobo: 560_000 });
     expect(JSON.stringify(tracked)).not.toContain(s.supplier.businessName);
   });
@@ -314,7 +308,7 @@ describe("payments", () => {
     expect((await db.order.findUniqueOrThrow({ where: { id: placed.orderId } })).status).toBe("PAID_ESCROW");
     expect(await db.payment.findUniqueOrThrow({ where: { id: payment.id } })).toMatchObject({ status: "SUCCEEDED", issue: "OVERPAID", amountReceivedKobo: 300_001, refundDueKobo: 20_001 });
     expect(await postings(payment.id)).toEqual({ BUYER_PAYMENTS: 300_001, ESCROW: -280_000, REFUNDS: -20_001 });
-    expect(await orderForTracking(db, placed.trackingToken)).toMatchObject({ payment: { issue: "OVERPAID", refundDueKobo: 20_001 } });
+    expect(await orderForTracking(db, placed.trackingToken, secret)).toMatchObject({ payment: { issue: "OVERPAID", refundDueKobo: 20_001 } });
   });
 
   it("reconciliation finds a payment whose webhook never came", async () => {
@@ -341,7 +335,7 @@ describe("payments", () => {
 
     d.c.advance(20 * 60_000 + EXPIRY_GRACE_MS);
     const sms = new MockSmsProvider(false);
-    await runScheduledJobs({ ...d.pay, notify: { db, sms, appUrl: "https://app.test" } });
+    await runScheduledJobs({ ...d.pay, secret, notify: { db, sms, appUrl: "https://app.test" } });
     expect(await db.order.findUniqueOrThrow({ where: { id: placed.orderId } })).toMatchObject({ status: "CANCELLED", cancelReason: "payment_expired" });
     expect((await db.payment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("ABANDONED");
     expect(await stockOf(s.variant.id)).toBe(10);

@@ -5,7 +5,7 @@ import { OpayPaymentGateway } from "./opay";
 import { PaystackPaymentGateway } from "./paystack";
 import { PaymentGatewayError, type GatewayName, type PaymentGateway } from "./types";
 
-export type { GatewayName, PaymentGateway, TransferAccount, VerifiedPayment, ParsedWebhook } from "./types";
+export type { Bank, GatewayName, PaymentGateway, PayoutTransferResult, TransferAccount, VerifiedPayment, ParsedWebhook } from "./types";
 export { PaymentGatewayError } from "./types";
 export { MockPaymentGateway } from "./mock";
 
@@ -21,6 +21,8 @@ export function createPaymentGateway(e: Env = env()): PaymentGateway {
         secretKey: e.OPAY_SECRET_KEY!,
         baseUrl: e.OPAY_BASE_URL,
         callbackUrl: new URL("/api/webhooks/payments/opay", appUrl).toString(),
+        publicKey: e.OPAY_PUBLIC_KEY ?? null,
+        payoutBaseUrl: e.OPAY_PAYOUT_BASE_URL,
       });
     case "paystack":
       return new PaystackPaymentGateway({ secretKey: e.PAYSTACK_SECRET_KEY!, baseUrl: e.PAYSTACK_BASE_URL, emailDomain: `buyers.${appUrl.hostname}` });

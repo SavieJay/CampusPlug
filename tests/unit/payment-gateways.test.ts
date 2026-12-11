@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MockPaymentGateway, resetMockBank, MOCK_SIGNATURE_HEADER } from "@/server/providers/payments/mock";
-import { OpayPaymentGateway } from "@/server/providers/payments/opay";
+import { MockPaymentGateway, resetMockBank, MOCK_BANKS, MOCK_SIGNATURE_HEADER } from "@/server/providers/payments/mock";
+import { OpayPaymentGateway, sortedJson } from "@/server/providers/payments/opay";
 import { PaystackPaymentGateway } from "@/server/providers/payments/paystack";
 import { PaymentGatewayError } from "@/server/providers/payments/types";
 
@@ -148,5 +148,130 @@ describe("Paystack", () => {
     expect(paystack().parseWebhook(body, new Headers({ "x-paystack-signature": sig }))).toMatchObject({ valid: true, eventKey: "charge.success:9", reference: "CPOTEST1234" });
     expect(paystack().parseWebhook(`${body} `, new Headers({ "x-paystack-signature": sig })).valid).toBe(false);
     expect(paystack().parseWebhook(body, new Headers()).valid).toBe(false);
+  });
+});
+
+const transfer = (overrides: Partial<{ reference: string; accountNumber: string; recipientCode: string | null }> = {}) => ({
+  reference: "cpptest0000000000001",
+  amountKobo: 150_000,
+  bankCode: "058",
+  accountNumber: "0123456789",
+  accountName: "ADA OKAFOR",
+  narration: "CampusPlug earnings",
+  ...overrides,
+});
+
+describe("payouts: mock bank", () => {
+  it("resolves test accounts, pays, fails or holds transfers by the account's last digits, once per reference", async () => {
+    const g = new MockPaymentGateway(SECRET);
+    expect((await g.listBanks()).length).toBeGreaterThan(10);
+    expect(await g.resolveAccount(MOCK_BANKS[0]!.code, "0123456789")).toEqual({ accountName: "CAMPUSPLUG TEST ACCOUNT 6789" });
+    expect(await g.resolveAccount(MOCK_BANKS[0]!.code, "0001234567")).toBeNull();
+    expect(await g.resolveAccount("nope", "0123456789")).toBeNull();
+
+    expect(await g.sendTransfer(transfer())).toMatchObject({ status: "succeeded", providerTransferCode: expect.stringMatching(/^TRF_/) });
+    const again = await g.sendTransfer(transfer({ accountNumber: "0123459999" }));
+    expect(again.status).toBe("succeeded"); // same reference: the first transfer's result, not a second one
+    expect(await g.sendTransfer(transfer({ reference: "cppfail", accountNumber: "0123459999" }))).toMatchObject({ status: "failed", failureReason: expect.any(String) });
+    expect((await g.sendTransfer(transfer({ reference: "cpppending", accountNumber: "0123458888" }))).status).toBe("pending");
+    expect((await g.verifyTransfer("cppunknown")).status).toBe("not_found");
+
+    const hook = g.settleMockPayout("cpppending", "succeeded");
+    expect(g.parseWebhook(hook.body, hook.headers)).toMatchObject({ valid: true, eventType: "transfer.succeeded", reference: "cpppending" });
+    expect((await g.verifyTransfer("cpppending")).status).toBe("succeeded");
+  });
+});
+
+describe("payouts: OPay", () => {
+  const opay = (publicKey: string | null = "OPAYPUB_test") =>
+    new OpayPaymentGateway({ merchantId: "256612345678901", secretKey: SECRET, baseUrl: "https://testapi.opaycheckout.com", callbackUrl: "https://app.test/cb", publicKey, payoutBaseUrl: "http://sandbox-cashierapi.opayweb.com" });
+
+  it("serialises signed bodies with keys sorted at every level", () => {
+    expect(sortedJson({ b: 1, a: { d: [{ z: 1, y: 2 }], c: "x" } })).toBe('{"a":{"c":"x","d":[{"y":2,"z":1}]},"b":1}');
+  });
+
+  it("sends a bank transfer in kobo as a string, signed with HMAC-SHA512 of the sorted body", async () => {
+    const fetchMock = stubFetch([200, { code: "00000", message: "SUCCESSFUL", data: { reference: "cpptest0000000000001", orderNo: "211021000000001", amount: "150000", status: "PENDING" } }]);
+    expect(await opay().sendTransfer(transfer())).toEqual({ status: "pending", providerTransferCode: "211021000000001", failureReason: null });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit & { headers: Record<string, string> }];
+    expect(url).toBe("http://sandbox-cashierapi.opayweb.com/api/v3/transfer/toBank");
+    const body = init.body as string;
+    expect(body).toBe(sortedJson(JSON.parse(body)));
+    expect(JSON.parse(body)).toMatchObject({ amount: "150000", currency: "NGN", country: "NG", receiver: { bankCode: "058", bankAccountNumber: "0123456789", name: "ADA OKAFOR", nameCheck: "yes" } });
+    expect(init.headers.Authorization).toBe(`Bearer ${createHmac("sha512", SECRET).update(body).digest("hex")}`);
+    expect(init.headers.MerchantId).toBe("256612345678901");
+  });
+
+  it("maps transfer statuses (both spellings) and treats an unknown reference as not found", async () => {
+    stubFetch([200, { code: "00000", data: { orderNo: "1", status: "SUCCESSFUL" } }]);
+    expect((await opay().verifyTransfer("r")).status).toBe("succeeded");
+    stubFetch([200, { code: "00000", data: { orderNo: "1", status: "FAILED", failureReason: "Invalid account" } }]);
+    expect(await opay().verifyTransfer("r")).toMatchObject({ status: "failed", failureReason: "Invalid account" });
+    stubFetch([200, { code: "00000", data: { orderNo: "1", status: "CLOSE" } }]);
+    expect((await opay().verifyTransfer("r")).status).toBe("failed");
+    stubFetch([200, { code: "02006", message: "order not found" }]);
+    expect((await opay().verifyTransfer("r")).status).toBe("not_found");
+    stubFetch([200, { code: "02001", message: "Insufficient balance" }]);
+    await expect(opay().verifyTransfer("r")).rejects.toBeInstanceOf(PaymentGatewayError);
+  });
+
+  it("lists banks and resolves names with the public key; a failed lookup is 'not found'", async () => {
+    const fetchMock = stubFetch([200, { code: "00000", data: [{ code: "058", name: "GTBank" }, { code: "", name: "Broken" }] }]);
+    expect(await opay().listBanks()).toEqual([{ code: "058", name: "GTBank" }]);
+    expect((fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }])[1].headers.Authorization).toBe("Bearer OPAYPUB_test");
+    stubFetch([200, { code: "00000", data: { accountName: "ADA OKAFOR" } }]);
+    expect(await opay().resolveAccount("058", "0123456789")).toEqual({ accountName: "ADA OKAFOR" });
+    stubFetch([200, { code: "02000", message: "account not found" }]);
+    expect(await opay().resolveAccount("058", "0123456789")).toBeNull();
+    await expect(opay(null).listBanks()).rejects.toMatchObject({ retryable: false, message: /OPAY_PUBLIC_KEY/ });
+  });
+});
+
+describe("payouts: Paystack", () => {
+  const paystack = () => new PaystackPaymentGateway({ secretKey: "sk_test_abc", baseUrl: "https://api.paystack.co", emailDomain: "buyers.app.test" });
+
+  it("creates a recipient once, then transfers from the balance with our reference", async () => {
+    const fetchMock = stubFetch(
+      [201, { status: true, data: { recipient_code: "RCP_abc" } }],
+      [200, { status: true, data: { transfer_code: "TRF_1", status: "success", reference: "cpptest0000000000001" } }],
+    );
+    expect(await paystack().sendTransfer(transfer())).toEqual({ status: "succeeded", providerTransferCode: "TRF_1", failureReason: null, recipientCode: "RCP_abc" });
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls[0]![0]).toBe("https://api.paystack.co/transferrecipient");
+    expect(JSON.parse(calls[0]![1].body as string)).toEqual({ type: "nuban", name: "ADA OKAFOR", account_number: "0123456789", bank_code: "058", currency: "NGN" });
+    expect(calls[1]![0]).toBe("https://api.paystack.co/transfer");
+    expect(JSON.parse(calls[1]![1].body as string)).toMatchObject({ source: "balance", amount: 150_000, recipient: "RCP_abc", reference: "cpptest0000000000001" });
+
+    const reuse = stubFetch([200, { status: true, data: { transfer_code: "TRF_2", status: "pending" } }]);
+    expect((await paystack().sendTransfer(transfer({ recipientCode: "RCP_abc" }))).status).toBe("pending");
+    expect(reuse).toHaveBeenCalledTimes(1);
+  });
+
+  it("a repeated reference asks how the first one went; a transfer waiting for an OTP stays pending", async () => {
+    stubFetch([400, { status: false, message: "Transfer reference already exists" }], [200, { status: true, data: { transfer_code: "TRF_1", status: "otp" } }]);
+    expect(await paystack().sendTransfer(transfer({ recipientCode: "RCP_abc" }))).toMatchObject({ status: "pending", providerTransferCode: "TRF_1" });
+    stubFetch([200, { status: true, data: { status: "reversed", reason: "Bank rejected" } }]);
+    expect(await paystack().verifyTransfer("r")).toMatchObject({ status: "reversed", failureReason: "Bank rejected" });
+    stubFetch([404, { status: false, message: "Transfer not found" }]);
+    expect((await paystack().verifyTransfer("r")).status).toBe("not_found");
+    stubFetch([503, { status: false }]);
+    await expect(paystack().verifyTransfer("r")).rejects.toMatchObject({ retryable: true });
+  });
+
+  it("pages through the bank list and resolves account names", async () => {
+    const fetchMock = stubFetch(
+      [200, { status: true, data: [{ code: "058", name: "GTBank", active: true }], meta: { next: "cursor1" } }],
+      [200, { status: true, data: [{ code: "999", name: "Gone", is_deleted: true }, { code: "044", name: "Access Bank" }], meta: { next: null } }],
+    );
+    expect(await paystack().listBanks()).toEqual([
+      { code: "058", name: "GTBank" },
+      { code: "044", name: "Access Bank" },
+    ]);
+    expect((fetchMock.mock.calls[1] as [string])[0]).toContain("next=cursor1");
+    expect((fetchMock.mock.calls[0] as [string])[0]).toContain("perPage=100");
+    stubFetch([200, { status: true, data: { account_name: "ADA OKAFOR" } }]);
+    expect(await paystack().resolveAccount("058", "0123456789")).toEqual({ accountName: "ADA OKAFOR" });
+    stubFetch([422, { status: false, message: "Could not resolve account name" }]);
+    expect(await paystack().resolveAccount("058", "0123456789")).toBeNull();
   });
 });

@@ -3,6 +3,7 @@ import type { NgPhone } from "@/lib/phone";
 import type { DbLike } from "@/server/db";
 import type { SmsProvider } from "@/server/providers/sms";
 import type { SettleOutcome } from "@/server/payments/settle";
+import type { Transition } from "./fulfilment";
 
 /**
  * Order texts (SMS). Sending is best-effort: a failed text never fails the order. Every message is
@@ -11,13 +12,13 @@ import type { SettleOutcome } from "@/server/payments/settle";
  */
 export type NotifyDeps = { db: DbLike; sms: SmsProvider; appUrl: string };
 
-async function send(deps: NotifyDeps, to: { phone: string; userId?: string | null }, type: string, body: string, link?: string) {
+async function send(deps: NotifyDeps, to: { phone: string; userId?: string | null }, type: string, body: string, link?: string, opts: { code?: string } = {}) {
   const row = await deps.db.notification.create({
     data: { userId: to.userId ?? null, phone: to.phone, channel: "SMS", type, title: type, body, link: link ?? null },
     select: { id: true },
   });
   try {
-    await deps.sms.send({ to: to.phone as NgPhone, body, channel: "sms", transactional: true });
+    await deps.sms.send({ to: to.phone as NgPhone, body, channel: "sms", transactional: true, ...(opts.code ? { otpCode: opts.code } : {}) });
     await deps.db.notification.update({ where: { id: row.id }, data: { sentAt: new Date() } });
   } catch (err) {
     await deps.db.notification.update({ where: { id: row.id }, data: { error: (err as Error).message.slice(0, 300) } });
@@ -32,8 +33,15 @@ async function orderForText(db: DbLike, orderId: string) {
   return db.order.findUniqueOrThrow({
     where: { id: orderId },
     select: {
+      id: true,
       code: true,
       trackingToken: true,
+      deliveryMethod: true,
+      trackingNote: true,
+      cancelReason: true,
+      itemsMarginKobo: true,
+      supplierEarningsKobo: true,
+      pickupPoint: { select: { name: true } },
       buyerPhone: true,
       buyerUserId: true,
       paymentMethod: true,
@@ -104,5 +112,93 @@ export async function notifyPaymentOutcome(deps: NotifyDeps, outcome: SettleOutc
     await send(deps, buyer, "order.refund_due.buyer", `${body} Details: ${link}`, link);
   } else {
     await send(deps, buyer, "order.expired.buyer", `CampusPlug: order ${o.code} was cancelled because no payment arrived in time. You can order again any time: ${link}`, link);
+  }
+}
+
+/** After a supplier, runner, buyer or the system moves an order on (M5). */
+export async function notifyTransition(deps: NotifyDeps, t: Transition) {
+  const o = await orderForText(deps.db, t.orderId);
+  const link = trackingUrl(deps.appUrl, o.trackingToken);
+  const buyer = { phone: o.buyerPhone, userId: o.buyerUserId };
+  const supplier = { phone: o.supplier.user.phone, userId: o.supplier.user.id };
+  const reseller = { phone: o.reseller.user.phone, userId: o.reseller.user.id };
+  const supplierLink = `${deps.appUrl}/supplier/orders/${o.id}`;
+  switch (t.to) {
+    case "SUPPLIER_ACCEPTED":
+      if (t.deliveryCode) {
+        // The code first, so it's the first 6-digit number in the text.
+        await send(deps, buyer, "order.accepted.buyer",
+          `CampusPlug: your delivery code is ${t.deliveryCode}. The seller accepted order ${o.code}. Give the code only when you have your order in hand. Track it: ${link}`,
+          link, { code: t.deliveryCode });
+      }
+      return;
+    case "OUT_FOR_DELIVERY":
+    case "READY_FOR_PICKUP": {
+      const where =
+        t.to === "READY_FOR_PICKUP"
+          ? `is ready for you at ${o.pickupPoint?.name ?? "the pickup point"}`
+          : o.deliveryMethod === "SUPPLIER_ARRANGED"
+            ? `has been sent${o.trackingNote ? ` (${o.trackingNote})` : ""}`
+            : "is on its way to you";
+      await send(deps, buyer, "order.dispatched.buyer", `CampusPlug: order ${o.code} ${where}. Have your delivery code ready. Details: ${link}`, link);
+      return;
+    }
+    case "DELIVERED":
+      await send(deps, buyer, "order.delivered.buyer",
+        `CampusPlug: the seller says order ${o.code} was delivered. Got it? Confirm here: ${link}. If you didn't, tell us on that page before it completes.`, link);
+      return;
+    case "COMPLETED": {
+      const pod = o.paymentMethod === "PAY_ON_DELIVERY";
+      await send(deps, supplier, "order.completed.supplier",
+        pod
+          ? `CampusPlug: order ${o.code} is complete. The reseller's ${formatNaira(o.itemsMarginKobo)} profit was taken from your balance (you collected the cash).`
+          : `CampusPlug: order ${o.code} is complete. ${formatNaira(o.supplierEarningsKobo)} was added to your balance.`,
+        supplierLink);
+      await send(deps, reseller, "order.completed.reseller",
+        `CampusPlug: order ${o.code} is complete. You earned ${formatNaira(o.resellerEarningsKobo)}; it's in your balance.`, `${deps.appUrl}/payouts`);
+      if (t.action === "auto_complete") {
+        await send(deps, buyer, "order.completed.buyer", `CampusPlug: order ${o.code} is complete. Thanks for buying from ${o.storefront.name}!`, link);
+      }
+      return;
+    }
+    case "REFUNDED":
+    case "CANCELLED": {
+      const why = t.action === "accept_timeout" ? "the seller didn't confirm it in time" : "the seller couldn't fill it";
+      const money = t.to === "REFUNDED" && t.refundedKobo ? ` We'll send your ${formatNaira(t.refundedKobo)} back.` : "";
+      await send(deps, buyer, "order.cancelled.buyer", `CampusPlug: sorry, order ${o.code} was cancelled because ${why}.${money} Details: ${link}`, link);
+      await send(deps, reseller, "order.cancelled.reseller", `CampusPlug: order ${o.code} was cancelled because ${why}.`, `${deps.appUrl}/reseller/orders`);
+      if (t.action === "accept_timeout") {
+        await send(deps, supplier, "order.timeout.supplier", `CampusPlug: order ${o.code} was cancelled because it wasn't accepted in time.`, supplierLink);
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+/** Tells a runner they've been given a delivery. */
+export async function notifyRunnerAssigned(deps: NotifyDeps, orderId: string) {
+  const o = await deps.db.order.findUniqueOrThrow({
+    where: { id: orderId },
+    select: { code: true, campus: { select: { shortName: true } }, supplier: { select: { businessName: true } }, runner: { select: { user: { select: { id: true, phone: true } } } } },
+  });
+  if (!o.runner) return;
+  await send(deps, { phone: o.runner.user.phone, userId: o.runner.user.id }, "order.runner.assigned",
+    `CampusPlug: ${o.supplier.businessName} asked you to deliver order ${o.code} on ${o.campus.shortName}. Open CampusPlug for the details.`, `${deps.appUrl}/runner`);
+}
+
+/** A payout reached the bank, or failed and went back to the balance. */
+export async function notifyPayout(deps: NotifyDeps, payoutId: string) {
+  const p = await deps.db.payout.findUniqueOrThrow({
+    where: { id: payoutId },
+    select: { status: true, amountKobo: true, user: { select: { id: true, phone: true } }, bankAccount: { select: { bankName: true, accountNumber: true } } },
+  });
+  const account = `${p.bankAccount.bankName} ••••${p.bankAccount.accountNumber.slice(-4)}`;
+  if (p.status === "PAID") {
+    await send(deps, { phone: p.user.phone, userId: p.user.id }, "payout.paid", `CampusPlug: ${formatNaira(p.amountKobo)} has been sent to your ${account}.`, `${deps.appUrl}/payouts`);
+  } else if (p.status === "FAILED" || p.status === "REVERSED") {
+    await send(deps, { phone: p.user.phone, userId: p.user.id }, "payout.failed",
+      `CampusPlug: we couldn't send ${formatNaira(p.amountKobo)} to your ${account}. It's back in your balance. Check your bank details and try again.`, `${deps.appUrl}/payouts`);
   }
 }

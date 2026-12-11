@@ -17,8 +17,9 @@ It's a mobile-first installable web app (PWA), built for 360px screens and 3G co
 | 2. Supplier side: products, photos, variants, stock, delivery fees | ✅ done |
 | 3. Reseller side: catalogue, margin calculator, my store, storefront, WhatsApp share and share picture | ✅ done |
 | 4. Checkout & payments: checkout with phone OTP, bank transfer to a one-time account, pay on delivery, tracking, reconciliation, boosts | ✅ done |
-| 5. Fulfilment & payouts | next |
-| 6. Trust & admin · 7. Polish | planned |
+| 5. Fulfilment & payouts: supplier order workflow, runners, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance | ✅ done |
+| 6. Trust & admin | next |
+| 7. Polish | planned |
 
 What works today:
 
@@ -43,9 +44,21 @@ What works today:
   for 30 minutes, or **pay on delivery** where the supplier allows it (orders up to ₦10,000, or more after 3
   completed orders). The buyer gets a private tracking link `/o/<token>` by SMS, showing the account to pay into,
   a countdown, "I've sent the money", and then the order's progress. Under-, over- and late payments are handled
-  and any money owed back is recorded (sent in Milestone 6).
-- **Suppliers (M4):** buy a boost for a live product by bank transfer; it starts once paid, or when the current
-  boost ends. New orders are texted to the supplier and the reseller.
+  and any money owed back is recorded (sent in Milestone 6). Once the seller accepts, the buyer gets a **6-digit
+  delivery code** by SMS (also on the tracking page) to read out at handover, and can tap "I got my order" to confirm.
+- **Fulfilment (M5):** suppliers get an Orders tab (To do · On the way · Done) and act on each order: accept or
+  decline, pack, send out (with a courier note for other campuses), give it to a campus runner, and hand it over by
+  entering the buyer's code, which completes it and pays everyone at once. Without the code they mark it delivered,
+  and the buyer confirms or it completes by itself after 48 hours. Orders not accepted in 24 hours are refunded
+  (paid) or cancelled (pay on delivery); declined orders give the stock back. Runners see their deliveries at
+  `/runner` and can only enter the code. Resellers see their sales and profit at `/reseller/orders`. Pay-on-delivery
+  orders take the reseller's profit from the supplier's balance on completion. Everyone is texted at each step.
+- **Payouts (M5):** `/payouts` shows supplier and reseller balances, the bank account (name enquiry, then an SMS
+  code to change it) and past withdrawals. Withdraw any amount from ₦1,000 up to what's available; it's paid by the
+  payment provider's transfer API and followed to the bank (webhook or polling). Supplier earnings need verified
+  identity first (the KYC flow is Milestone 6; demo suppliers are verified).
+- **Boosts:** bought by bank transfer, or from the supplier's earnings; a boost starts once paid, or when the
+  current one ends.
 
 Fees: CampusPlug takes 10% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
 supplier arranges delivery and receives the delivery fee. See [`docs/PLAN.md`](docs/PLAN.md) §3.
@@ -84,8 +97,21 @@ npm run worker         # optional, second terminal: payment expiry, reconciliati
 
 With `PAYMENT_PROVIDER="mock"` (the default) no real bank is involved. The payment panel on the tracking page
 (and the boost page) shows a test account number starting `99` and a **"Pretend to pay (test mode)"** button that
-makes the transfer and sends the signed webhook through the real code path. Expiry, reconciliation and boost
-expiry run in the worker: `npm run worker` in a second terminal (or `POST /api/cron/run`, see below).
+makes the transfer and sends the signed webhook through the real code path. Expiry, reconciliation, accept timeouts,
+auto-complete, payout checks and boost expiry run in the worker: `npm run worker` in a second terminal (or
+`POST /api/cron/run`, see below).
+
+Withdrawals on the mock provider go to a test bank. Any 10-digit account number is accepted and paid at once, except:
+numbers starting `000` aren't found by name enquiry, numbers ending `9999` fail (the money comes back), and numbers
+ending `8888` stay "on its way". The SMS code to save an account is in the outbox like any other code.
+
+### Trying the whole flow
+
+1. Open [`/s/ada-snacks/p/CHPS2X`](http://localhost:3000/s/ada-snacks/p/CHPS2X), order, and "Pretend to pay".
+2. Sign in as Titi (0800 000 0002) → **Orders** → the order → **Accept order**. The buyer's delivery code is on the
+   tracking page and in the outbox. Optionally pick Segun as the runner, then **Out for delivery**.
+3. Enter the code (as Titi, or as Segun, 0800 000 0006, on `/runner`). The order completes.
+4. Titi and Ada (0800 000 0005) open **Payouts**, add a bank account and withdraw.
 
 ### Signing in on mock SMS
 
@@ -110,18 +136,20 @@ Any other Nigerian number creates a new account and goes through onboarding. To 
 ## Tests
 
 ```bash
-npm run test:unit      # pure logic: money, fee split and kobo rounding, order quotes, payment providers (signatures, parsing), margin calculator, catalogue ranking, share picture, pay on delivery, product input, images, moderation
-npm run test:int       # against a real Postgres: OTP, sessions, products, photos, delivery rates, catalogue filters and boosts, reseller stores, buyer pages, checkout, payments (exact, under, over, late, replayed and forged webhooks, reconciliation, expiry), ledger balance, boosts, DB guards
+npm run test:unit      # pure logic: money, fee split and kobo rounding, order quotes, the order state machine and delivery codes, payment and payout providers (signatures, parsing, OPay sorted-JSON signing), margin calculator, catalogue ranking, share picture, pay on delivery, product input, images, moderation
+npm run test:int       # against a real Postgres: OTP, sessions, products, photos, delivery rates, catalogue filters and boosts, reseller stores, buyer pages, checkout, payments (exact, under, over, late, replayed and forged webhooks, reconciliation, expiry), every fulfilment step with its ledger postings (paid and pay on delivery), refunds, timeouts, auto-complete, wrong-code lockout, runners and who may do what, payouts (limits, KYC, in flight, pending, failed, reversed, reconciled, concurrent), bank accounts with SMS code, boost from balance, ledger balance, DB guards
 npm test               # both
 
-npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers (checkout and payment included)
+npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers, including the definition of done: order → pay → accept → runner hands over with the code → supplier and reseller withdraw
 ```
 
 - Integration tests **drop and recreate** the database in `TEST_DATABASE_URL` on every run, applying every
   migration's SQL in order (so the real triggers and CHECK constraints are tested). Its name must contain `test`.
 - E2E tests need the dev database migrated and seeded. Run `npx playwright install chromium` once, or set
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an installed Chrome. They sign up many accounts from one machine,
-  so the test server runs with the per-IP OTP limit off (`TRUSTED_PROXY_HOPS=0`).
+  so the test server runs with the per-IP OTP limit off (`TRUSTED_PROXY_HOPS=0`). The fulfilment test signs in
+  as the demo accounts, which have the normal per-phone limits (60 s between codes, 5 an hour): wait a minute
+  between runs, and run it at most twice an hour on the same database.
 - Signing in repeatedly from one machine in normal use is limited to 20 codes an hour (per-IP OTP limit).
 - `npm run typecheck` and `npm run lint` must be clean. CI (`.github/workflows/ci.yml`) runs everything,
   E2E included, on every push and pull request.
@@ -136,16 +164,17 @@ prisma/
 src/
   app/                   routes: pages, loading skeletons, API route handlers, manifest
   components/            UI components (client components only where needed)
-  lib/                   shared, framework-free helpers: money, pricing, margin input, share messages, phone, i18n, env
+  lib/                   shared, framework-free helpers: money, pricing, margin input, order state machine, share messages, phone, i18n, env
   server/                server-only domain code
     auth/                OTP, sessions, RBAC guards, account lifecycle
     catalogue/           products, variants, photos, delivery rates; reseller catalogue search and boost ranking
     storefront/          reseller store management, buyer-facing store and product pages, share picture
     images/              upload size limit, type sniffing, resizing to WebP
     money/, ledger/      fee split, pay-on-delivery rules, keyed double-entry postings, balances
-    orders/              checkout, the tracking page's data, SMS notifications
-    payments/            applying verified payments (wrong amounts, late), webhooks, reconciliation
-    boosts/              boost purchases and expiry
+    orders/              checkout, fulfilment transitions and settlement, delivery codes, runners, order lists, tracking, SMS notifications
+    payments/            applying verified payments (wrong amounts, late), webhooks (payments and transfers), reconciliation
+    payouts/             bank accounts, withdrawals, transfer results and reconciliation
+    boosts/              boost purchases (by transfer or from earnings) and expiry
     jobs/                scheduled jobs (run by `npm run worker` or POST /api/cron/run)
     providers/sms/       SMS interface + mock, Termii (SMS and WhatsApp), Africa's Talking
     providers/payments/  payment interface + mock bank, OPay, Paystack
@@ -163,12 +192,13 @@ Everything is in [`.env.example`](.env.example), with comments. The important on
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL`, `TEST_DATABASE_URL` | Postgres connections (the test DB is wiped on every run) |
-| `AUTH_SECRET` | 32+ random characters. Keys the HMACs for OTP codes, IP hashes and (later) delivery codes |
+| `AUTH_SECRET` | 32+ random characters. Keys the HMACs for OTP codes, IP hashes and delivery codes (changing it voids delivery codes already sent) |
 | `SMS_PROVIDER` | `mock` · `termii` · `africastalking` |
 | `WHATSAPP_OTP_ENABLED` | Shows "Send via WhatsApp" at sign-in (Termii's WhatsApp OTP channel) |
 | `TRUSTED_PROXY_HOPS` | Proxies in front of the app, for the per-IP OTP limit (1 on Vercel/Render/Fly/Nginx) |
 | `STORAGE_PROVIDER`, `UPLOAD_DIR`, `S3_*` | Where product photos are kept: local disk or an S3-compatible bucket (R2, Spaces, S3) |
-| `PAYMENT_PROVIDER` | `mock` · `opay` · `paystack`; plus `OPAY_MERCHANT_ID`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL` or `PAYSTACK_SECRET_KEY`. Set the provider's webhook to `<APP_URL>/api/webhooks/payments/opay` or `/paystack` |
+| `PAYMENT_PROVIDER` | `mock` · `opay` · `paystack`; plus `OPAY_MERCHANT_ID`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL` or `PAYSTACK_SECRET_KEY`. Set the provider's webhook to `<APP_URL>/api/webhooks/payments/opay` or `/paystack` (Paystack's transfer events use the same URL) |
+| `OPAY_PUBLIC_KEY`, `OPAY_PAYOUT_BASE_URL` | OPay payouts: bank list and name enquiry use the public key; transfers go to OPay's v3 merchant API (sandbox by default) |
 | `CRON_SECRET` | 32+ characters. Turns on `POST /api/cron/run` (Bearer token) for hosts that can't run `npm run worker` |
 | `ALLOW_MOCK_PROVIDERS`, `ALLOW_MOCK_OUTBOX` | Let a production build run on mocks (demo/CI only, never on the real site) |
 | `SEED_DEMO_DATA` | Seed demo users and products in production (they're always seeded in development) |
@@ -176,8 +206,9 @@ Everything is in [`.env.example`](.env.example), with comments. The important on
 KYC variables arrive with Milestone 6. Each provider has a mock, so the app always runs with no real keys.
 
 **Before taking real money:** the OPay and Paystack clients are written from their public docs and tested
-against recorded responses, not yet against their sandboxes. Run a sandbox payment end to end with each, and
-confirm with OPay the points listed in DECISIONS D47.
+against recorded responses, not yet against their sandboxes. Run a sandbox payment and a sandbox payout end to end
+with each, and confirm with OPay the points listed in DECISIONS D47 and D56. OPay payouts in particular follow
+OPay's 2021 SDKs, and its name enquiry endpoint isn't in them. With Paystack, turn off the OTP for API transfers.
 
 ## Security and privacy notes (so far)
 
@@ -194,6 +225,12 @@ confirm with OPay the points listed in DECISIONS D47.
 - Payments: a webhook's signature is checked and the event stored once, but money only moves after asking the
   provider for the payment's status; amounts are never taken from the webhook. Payment rows are locked while
   applied and every ledger posting is keyed, so webhooks, "I've sent the money" and the worker can race safely.
+- Order changes lock the order row and re-check the state machine on the server; a supplier, runner or buyer can only
+  act on their own orders (anything else is a 404). Delivery codes are stored only as HMACs, and 5 wrong codes lock
+  them. Runners see only the deliveries given to them; resellers never see buyers' phone numbers.
+- Payouts: changing the bank account needs name enquiry and an SMS code to the account owner's phone. A withdrawal
+  takes the money from the balance under a per-user lock before it's sent, with one open withdrawal per balance and
+  a fixed reference per payout, so retries and double taps can't pay twice.
 - Tracking links are random 32-character tokens: `noindex`, `no-referrer`, `no-store`, not cached offline, and
   they never show the supplier. Checkout needs an SMS code (or being signed in with that number); a number can
   have at most 3 unpaid orders at once.

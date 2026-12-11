@@ -15,6 +15,6 @@ export const POST = handler(async (request: Request) => {
   const given = Buffer.from(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "");
   const expected = Buffer.from(secret);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return jsonError("unauthorized", "Unauthorized", 401);
-  const result = await runScheduledJobs({ ...paymentDeps(), notify: notifyDeps() });
+  const result = await runScheduledJobs({ ...paymentDeps(), secret: env().AUTH_SECRET, notify: notifyDeps() });
   return NextResponse.json({ ok: true, ...result });
 });

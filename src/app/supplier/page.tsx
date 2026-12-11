@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ProductPhoto } from "@/components/ProductPhoto";
+import { SupplierTabs } from "@/components/supplier/SupplierTabs";
 import { Alert, Badge, Card, LinkButton, PageTitle, Stat } from "@/components/ui";
 import { formatNaira } from "@/lib/money";
 import { requireArea } from "@/server/auth/current";
@@ -23,6 +24,7 @@ export default async function SupplierPage({ searchParams }: PageProps<"/supplie
 
   return (
     <div className="space-y-5">
+      <SupplierTabs active="products" todo={data.ordersToFulfil} />
       <PageTitle
         title={profile.businessName}
         subtitle={profile.campus ? `Supplier · ${profile.campus.shortName}` : "Supplier"}
@@ -35,19 +37,23 @@ export default async function SupplierPage({ searchParams }: PageProps<"/supplie
 
       {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
       {profile.kycStatus !== "VERIFIED" && (
-        <Alert tone="warning">Verify your identity (BVN or NIN) before you can receive payouts. Your earnings are kept safe until then.</Alert>
+        <Alert tone="warning">Verify your identity (BVN or NIN) before you can withdraw. Your earnings are kept safe until then.</Alert>
       )}
       {profile.isPaused && <Alert tone="info">Your store is paused. Buyers can see your products but can&apos;t order.</Alert>}
 
       <section aria-label="Summary" className="grid grid-cols-2 gap-3">
-        <Stat label="Orders to fulfil" value={data.ordersToFulfil} />
+        <Link href="/supplier/orders" className="block rounded-2xl hover:ring-2 hover:ring-brand-500">
+          <Stat label="Orders to fulfil" value={data.ordersToFulfil} hint="See orders →" />
+        </Link>
         <Stat label="Low stock" value={data.lowStock} hint={`${LOW_STOCK_THRESHOLD} or fewer left`} />
         <Stat
           label={owes ? "You owe" : "Available earnings"}
           value={formatNaira(Math.abs(data.availableKobo))}
           hint={owes ? "Resellers' profit on pay-on-delivery orders" : undefined}
         />
-        <Stat label="Pending payouts" value={formatNaira(data.pendingPayoutsKobo)} />
+        <Link href="/payouts" className="block rounded-2xl hover:ring-2 hover:ring-brand-500">
+          <Stat label="Pending payouts" value={formatNaira(data.pendingPayoutsKobo)} hint="Withdraw →" />
+        </Link>
       </section>
 
       <Card className="space-y-2">

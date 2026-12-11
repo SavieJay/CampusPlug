@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PaymentPanel } from "@/components/checkout/PaymentPanel";
+import { ConfirmReceived } from "@/components/orders/ConfirmReceived";
 import { Alert, Badge, Card } from "@/components/ui";
-import { isMockPaymentExposed } from "@/lib/env";
+import { env, isMockPaymentExposed } from "@/lib/env";
 import { formatNaira } from "@/lib/money";
 import { db } from "@/server/db";
 import { orderForTracking, type TrackedOrder } from "@/server/orders/tracking";
@@ -22,7 +23,7 @@ const dateTime = new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "shor
  */
 export default async function TrackingPage({ params }: PageProps<"/o/[token]">) {
   const { token } = await params;
-  const order = await orderForTracking(db, token);
+  const order = await orderForTracking(db, token, env().AUTH_SECRET);
   if (!order) notFound();
 
   const pay = order.payment;
@@ -33,7 +34,11 @@ export default async function TrackingPage({ params }: PageProps<"/o/[token]">) 
     <div className="space-y-4">
       <div className="space-y-1">
         <p className="text-sm text-stone-500">
-          Order <span className="font-mono font-semibold text-stone-800">{order.code}</span> from{" "}
+          Order{" "}
+          <span className="font-mono font-semibold text-stone-800" data-testid="order-code">
+            {order.code}
+          </span>{" "}
+          from{" "}
           <Link href={`/s/${order.store.slug}`} className="font-semibold text-brand-700">
             {order.store.name}
           </Link>
@@ -44,6 +49,20 @@ export default async function TrackingPage({ params }: PageProps<"/o/[token]">) 
       </div>
 
       <StatusMessage order={order} />
+
+      {order.deliveryCode && (
+        <Card className="space-y-1 bg-brand-50 ring-brand-200">
+          <h2 className="font-bold">Your delivery code</h2>
+          <p className="font-mono text-3xl font-bold tracking-[0.3em] text-brand-900" data-testid="delivery-code">
+            {order.deliveryCode}
+          </p>
+          <p className="text-sm text-stone-700">
+            Give this code to the person who hands you the order, only once you have it and it&apos;s right. It tells us to pay the seller.
+          </p>
+        </Card>
+      )}
+
+      {order.canConfirm && <ConfirmReceived token={token} delivered={order.status === "DELIVERED"} />}
 
       {waitingForTransfer && (
         <PaymentPanel
@@ -97,6 +116,7 @@ export default async function TrackingPage({ params }: PageProps<"/o/[token]">) 
         </p>
         {order.delivery.place && <p className="text-stone-600">{order.delivery.place}</p>}
         {order.delivery.note && <p className="text-stone-600">{order.delivery.note}</p>}
+        {order.trackingNote && <p className="text-stone-600">Sent: {order.trackingNote}</p>}
         <p className="text-sm text-stone-500">For {order.buyerName}</p>
       </Card>
 
@@ -137,6 +157,38 @@ function StatusMessage({ order }: { order: TrackedOrder }) {
     notes.push(
       <Alert key="paid" tone="success">
         <Badge tone="brand">Paid</Badge> CampusPlug is holding your money until you get your order. We&apos;ll text you when it&apos;s on the way.
+      </Alert>,
+    );
+  } else if (order.status === "SUPPLIER_ACCEPTED" || order.status === "PACKED") {
+    notes.push(
+      <Alert key="accepted" tone="success">
+        The seller has your order and is getting it ready. We&apos;ll text you when it&apos;s on the way.
+      </Alert>,
+    );
+  } else if (order.status === "OUT_FOR_DELIVERY" || order.status === "READY_FOR_PICKUP") {
+    notes.push(
+      <Alert key="moving" tone="info">
+        {order.status === "READY_FOR_PICKUP" ? "Your order is at the pickup point." : "Your order is on its way."}
+        {order.paymentMethod === "PAY_ON_DELIVERY" ? ` Have ${formatNaira(order.totalKobo)} ready in cash.` : ""}
+      </Alert>,
+    );
+  } else if (order.status === "DELIVERED" && order.autoCompleteAt) {
+    notes.push(
+      <Alert key="delivered" tone="info">
+        Didn&apos;t get it, or something&apos;s wrong? Contact CampusPlug support before {dateTime.format(order.autoCompleteAt)}, when the order completes by itself.
+      </Alert>,
+    );
+  } else if (order.status === "COMPLETED") {
+    notes.push(
+      <Alert key="done" tone="success">
+        Enjoy! This order is complete.
+      </Alert>,
+    );
+  } else if (order.status === "REFUNDED") {
+    notes.push(
+      <Alert key="refunded" tone="warning">
+        {order.cancelReason ? `${order.cancelReason}.` : "This order was cancelled."} You&apos;re owed {formatNaira(order.refundedKobo)}; we&apos;ll text you to send it back to
+        you.
       </Alert>,
     );
   } else if (order.status === "CANCELLED") {

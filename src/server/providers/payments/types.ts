@@ -42,12 +42,50 @@ export type ParsedWebhook =
   | { valid: true; eventKey: string; eventType: string; reference: string | null; payload: unknown }
   | { valid: false; reason: string };
 
+// ───────────── Payouts: money out of the provider that collected it (D23, D56) ─────────────
+
+export type Bank = { code: string; name: string };
+
+export interface PayoutTransferRequest {
+  /** Our payout reference: lowercase letters and digits (Paystack's rule for transfer references). */
+  reference: string;
+  amountKobo: Kobo;
+  bankCode: string;
+  accountNumber: string;
+  /** As returned by the name enquiry. */
+  accountName: string;
+  /** Shown on the receiver's statement. */
+  narration: string;
+  /** Provider's saved recipient for this account, when it uses one (Paystack). */
+  recipientCode?: string | null;
+}
+
+/** "not_found": the provider has no transfer with this reference (it was never created). */
+export type PayoutTransferStatus = "pending" | "succeeded" | "failed" | "reversed" | "not_found";
+
+export interface PayoutTransferResult {
+  status: PayoutTransferStatus;
+  providerTransferCode: string | null;
+  /** A recipient the provider created for this account, to reuse next time. */
+  recipientCode?: string | null;
+  failureReason?: string | null;
+}
+
 export interface PaymentGateway {
   readonly name: GatewayName;
   createTransferAccount(request: TransferAccountRequest): Promise<TransferAccount>;
   verify(reference: string): Promise<VerifiedPayment>;
   /** Checks the signature on a raw webhook body and pulls out what we need. Never throws. */
   parseWebhook(rawBody: string, headers: Headers): ParsedWebhook;
+
+  /** Nigerian banks the provider can pay out to. */
+  listBanks(): Promise<Bank[]>;
+  /** Name enquiry: the account holder's name, or null if there's no such account. */
+  resolveAccount(bankCode: string, accountNumber: string): Promise<{ accountName: string } | null>;
+  /** Starts a transfer. Safe to repeat with the same reference: providers refuse a duplicate. */
+  sendTransfer(request: PayoutTransferRequest): Promise<PayoutTransferResult>;
+  /** Asks the provider how a transfer went. */
+  verifyTransfer(reference: string): Promise<PayoutTransferResult>;
 }
 
 export class PaymentGatewayError extends Error {

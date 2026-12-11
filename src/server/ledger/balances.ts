@@ -23,7 +23,8 @@ export async function accountBalanceKobo(db: DbLike, type: LedgerAccountType, ow
     _sum: { amountKobo: true },
   });
   const raw = koboFromDb(agg._sum.amountKobo);
-  return CREDIT_NORMAL.has(type) ? -raw : raw;
+  // `0 - 0` is -0 in JavaScript: normalise it so "nothing" is always plain 0.
+  return CREDIT_NORMAL.has(type) && raw !== 0 ? -raw : raw;
 }
 
 /**
