@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { env, resetEnvCache } from "@/lib/env";
+import { envWithoutAppSettings } from "../support/env";
 
 describe("production environment (deployment checklist)", () => {
   const original = { ...process.env };
@@ -10,7 +11,7 @@ describe("production environment (deployment checklist)", () => {
 
   const prod = (vars: Record<string, string>) => {
     process.env = {
-      ...original,
+      ...envWithoutAppSettings(original),
       NODE_ENV: "production",
       DATABASE_URL: "postgresql://u:p@db:5432/x",
       AUTH_SECRET: "x".repeat(40),
