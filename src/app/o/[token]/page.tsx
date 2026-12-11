@@ -1,0 +1,171 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { PaymentPanel } from "@/components/checkout/PaymentPanel";
+import { Alert, Badge, Card } from "@/components/ui";
+import { isMockPaymentExposed } from "@/lib/env";
+import { formatNaira } from "@/lib/money";
+import { db } from "@/server/db";
+import { orderForTracking, type TrackedOrder } from "@/server/orders/tracking";
+
+export const metadata: Metadata = {
+  title: "Your order",
+  robots: { index: false, follow: false },
+  referrer: "no-referrer",
+};
+
+const dateTime = new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Africa/Lagos" });
+
+/**
+ * The buyer's order page, reached by the secret link texted to them (D44). Shows how to pay while
+ * payment is due, then the order's progress. Never shows who supplies the product.
+ */
+export default async function TrackingPage({ params }: PageProps<"/o/[token]">) {
+  const { token } = await params;
+  const order = await orderForTracking(db, token);
+  if (!order) notFound();
+
+  const pay = order.payment;
+  const waitingForTransfer =
+    order.status === "PENDING_PAYMENT" && pay?.status === "INITIALIZED" && pay.transferAccountNumber && pay.transferBankName && pay.expiresAt;
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <p className="text-sm text-stone-500">
+          Order <span className="font-mono font-semibold text-stone-800">{order.code}</span> from{" "}
+          <Link href={`/s/${order.store.slug}`} className="font-semibold text-brand-700">
+            {order.store.name}
+          </Link>
+        </p>
+        <h1 className="text-2xl font-bold" data-testid="order-status">
+          {order.statusLabel}
+        </h1>
+      </div>
+
+      <StatusMessage order={order} />
+
+      {waitingForTransfer && (
+        <PaymentPanel
+          accountNumber={pay.transferAccountNumber!}
+          bankName={pay.transferBankName!}
+          accountName={pay.accountName}
+          amountKobo={pay.amountKobo}
+          expiresAt={pay.expiresAt!.toISOString()}
+          checkUrl={`/api/orders/${token}/check`}
+          testReference={pay.provider === "MOCK" && isMockPaymentExposed() ? pay.reference : null}
+        />
+      )}
+
+      <Card className="space-y-3">
+        <h2 className="font-bold">What you ordered</h2>
+        <ul className="space-y-2">
+          {order.items.map((i, n) => (
+            <li key={n} className="flex items-center gap-3">
+              {i.imageUrl && (
+                // eslint-disable-next-line @next/next/no-img-element -- pre-sized thumbnail
+                <img src={i.imageUrl} alt="" width={48} height={48} className="size-12 shrink-0 rounded-lg bg-stone-100 object-cover" />
+              )}
+              <span className="flex-1">
+                {i.quantity} × {i.titleSnapshot}
+                {i.variantLabel && <span className="text-stone-500"> ({i.variantLabel})</span>}
+              </span>
+              <span className="shrink-0 tabular-nums">{formatNaira(i.lineTotalKobo)}</span>
+            </li>
+          ))}
+        </ul>
+        <dl className="space-y-1 border-t border-stone-200 pt-2">
+          <div className="flex justify-between">
+            <dt>Delivery</dt>
+            <dd className="tabular-nums">{order.deliveryFeeKobo === 0 ? "Free" : formatNaira(order.deliveryFeeKobo)}</dd>
+          </div>
+          <div className="flex justify-between text-lg font-bold">
+            <dt>Total</dt>
+            <dd className="tabular-nums">{formatNaira(order.totalKobo)}</dd>
+          </div>
+          <div className="flex justify-between text-sm text-stone-600">
+            <dt>Payment</dt>
+            <dd>{order.paymentMethod === "PAY_ON_DELIVERY" ? "Cash on delivery" : "Bank transfer"}</dd>
+          </div>
+        </dl>
+      </Card>
+
+      <Card className="space-y-1">
+        <h2 className="font-bold">Delivery</h2>
+        <p>
+          {order.delivery.label} · {order.delivery.campus}
+        </p>
+        {order.delivery.place && <p className="text-stone-600">{order.delivery.place}</p>}
+        {order.delivery.note && <p className="text-stone-600">{order.delivery.note}</p>}
+        <p className="text-sm text-stone-500">For {order.buyerName}</p>
+      </Card>
+
+      <Card className="space-y-2">
+        <h2 className="font-bold">Updates</h2>
+        <ol className="space-y-2">
+          {[...order.events].reverse().map((e, n) => (
+            <li key={n} className="flex items-start justify-between gap-3 text-[15px]">
+              <span>
+                {e.label}
+                {e.note && <span className="block text-sm text-stone-500">{e.note}</span>}
+              </span>
+              <time dateTime={e.createdAt.toISOString()} className="shrink-0 text-sm text-stone-500">
+                {dateTime.format(e.createdAt)}
+              </time>
+            </li>
+          ))}
+        </ol>
+      </Card>
+
+      <p className="text-center text-xs text-stone-500">Keep this link private: anyone who has it can see this order.</p>
+    </div>
+  );
+}
+
+function StatusMessage({ order }: { order: TrackedOrder }) {
+  const pay = order.payment;
+  const refund = pay && pay.refundDueKobo > 0 ? formatNaira(pay.refundDueKobo) : null;
+  const notes: React.ReactNode[] = [];
+
+  if (order.status === "PLACED") {
+    notes.push(
+      <Alert key="pod" tone="info">
+        Pay {formatNaira(order.totalKobo)} in cash when you get your order. We&apos;ve told the seller; we&apos;ll text you when it&apos;s on the way.
+      </Alert>,
+    );
+  } else if (order.status === "PAID_ESCROW") {
+    notes.push(
+      <Alert key="paid" tone="success">
+        <Badge tone="brand">Paid</Badge> CampusPlug is holding your money until you get your order. We&apos;ll text you when it&apos;s on the way.
+      </Alert>,
+    );
+  } else if (order.status === "CANCELLED") {
+    notes.push(
+      <Alert key="cancelled" tone="warning">
+        This order was cancelled{order.cancelReason ? `: ${order.cancelReason}` : "."}
+      </Alert>,
+    );
+  }
+
+  if (refund && pay?.issue === "OVERPAID") {
+    notes.push(
+      <Alert key="over" tone="info">
+        You sent {formatNaira(pay.amountReceivedKobo ?? 0)}, which is {refund} more than the order. We&apos;ll text you to send the extra back.
+      </Alert>,
+    );
+  } else if (refund && pay?.issue === "UNDERPAID") {
+    notes.push(
+      <Alert key="under" tone="warning">
+        You sent {formatNaira(pay.amountReceivedKobo ?? 0)}, less than the {formatNaira(pay.amountKobo)} needed, so we couldn&apos;t take the order. We&apos;ll text you to
+        send the {refund} back.
+      </Alert>,
+    );
+  } else if (refund && pay?.issue === "LATE") {
+    notes.push(
+      <Alert key="late" tone="warning">
+        Your {refund} arrived after the account expired and the item had sold out. We&apos;ll text you to send it back.
+      </Alert>,
+    );
+  }
+  return notes.length > 0 ? <>{notes}</> : null;
+}

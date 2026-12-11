@@ -218,9 +218,9 @@ describe("what buyers see", () => {
     expect(page).toMatchObject({ available: true, title: "Jeans", payOnDelivery: true, priceKobo: 700_000, priceVaries: false, soldOut: false, showOptions: true });
     if (!page?.available) throw new Error("expected an available product");
     expect(page.options).toEqual([
-      { label: "Waist 30", priceKobo: 700_000, inStock: true, lowStock: 2 },
-      { label: "Waist 32", priceKobo: 700_000, inStock: true, lowStock: null },
-      { label: "Waist 36", priceKobo: 750_000, inStock: false, lowStock: null },
+      { id: expect.any(String), label: "Waist 30", priceKobo: 700_000, inStock: true, lowStock: 2 },
+      { id: expect.any(String), label: "Waist 32", priceKobo: 700_000, inStock: true, lowStock: null },
+      { id: expect.any(String), label: "Waist 36", priceKobo: 750_000, inStock: false, lowStock: null },
     ]);
     expect(page.delivery.map((d) => [d.campus, d.onStoreCampus])).toEqual([
       ["UNILAG", true],

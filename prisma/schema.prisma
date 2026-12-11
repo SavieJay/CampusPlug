@@ -95,6 +95,8 @@ enum DeliveryMethod {
 
 enum OrderStatus {
   PENDING_PAYMENT
+  /// Pay on delivery: placed, waiting for the supplier to accept (no money held).
+  PLACED
   PAID_ESCROW
   SUPPLIER_ACCEPTED
   PACKED
@@ -132,6 +134,13 @@ enum PaymentMethod {
   BANK_TRANSFER
   USSD
   PAY_ON_DELIVERY
+}
+
+/// Why a payment needs a refund (DECISIONS D46).
+enum PaymentIssue {
+  UNDERPAID
+  OVERPAID
+  LATE
 }
 
 enum PaymentStatus {
@@ -769,6 +778,12 @@ model Payment {
   authorizationUrl      String?
   /// Gateway fee reported by the provider, absorbed by the platform.
   gatewayFeeKobo        Int?
+  /// What actually arrived, as confirmed with the provider. Can differ from amountKobo (D46).
+  amountReceivedKobo    Int?
+  /// Money received that must go back to the payer: an underpayment, an overpayment's excess, or a late
+  /// payment for an order that can no longer be filled. Recorded in the ledger's REFUNDS account.
+  refundDueKobo         Int             @default(0)
+  issue                 PaymentIssue?
   /// Dynamic virtual account shown to the payer for BANK_TRANSFER (valid until expiresAt).
   transferAccountNumber String?
   transferBankName      String?
@@ -784,6 +799,7 @@ model Payment {
   ledgerTxns LedgerTransaction[]
 
   @@index([status, createdAt])
+  @@index([status, expiresAt])
 }
 
 /// Every inbound webhook, stored before processing. (provider, eventKey) is unique, so replays are no-ops.

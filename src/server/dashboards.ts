@@ -4,10 +4,10 @@ import type { DbLike } from "@/server/db";
 import { userBalanceKobo } from "@/server/ledger/balances";
 import { listSupplierProducts } from "@/server/catalogue/products";
 
-/** Orders a supplier still has to act on. */
-const SUPPLIER_TODO = ["PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED"] as const;
-/** Orders whose money is still held in escrow (shows as "pending" earnings). */
-const IN_ESCROW = ["PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED", "OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "DELIVERED", "DISPUTED"] as const;
+/** Orders a supplier still has to act on (PLACED: pay on delivery, waiting for them to accept). */
+const SUPPLIER_TODO = ["PLACED", "PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED"] as const;
+/** Orders still in progress whose earnings aren't paid out yet (shows as "pending" earnings). */
+const IN_ESCROW = ["PLACED", "PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED", "OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "DELIVERED", "DISPUTED"] as const;
 export const LOW_STOCK_THRESHOLD = 3;
 
 export async function supplierOverview(db: DbLike, userId: string) {
@@ -102,7 +102,7 @@ export async function resellerOverview(db: DbLike, userId: string) {
     db.order.aggregate({ where: { resellerId: profile.id, status: { in: [...IN_ESCROW] } }, _sum: { resellerEarningsKobo: true } }),
     userBalanceKobo(db, userId, "RESELLER_BALANCE"),
     db.payout.aggregate({ where: { userId, source: "RESELLER", status: "PAID" }, _sum: { amountKobo: true } }),
-    db.order.count({ where: { resellerId: profile.id, status: { not: "PENDING_PAYMENT" } } }),
+    db.order.count({ where: { resellerId: profile.id, status: { notIn: ["PENDING_PAYMENT", "CANCELLED", "REFUNDED"] } } }),
   ]);
 
   return {

@@ -124,7 +124,7 @@ export async function publicProduct(db: DbLike, slug: string, code: string) {
             },
           },
           images: { orderBy: { position: "asc" }, select: { url: true, thumbUrl: true, alt: true, width: true, height: true, storageKey: true } },
-          variants: { where: { isActive: true }, orderBy: { position: "asc" }, select: { label: true, priceOverrideKobo: true, stock: true } },
+          variants: { where: { isActive: true }, orderBy: { position: "asc" }, select: { id: true, label: true, priceOverrideKobo: true, stock: true } },
         },
       },
     },
@@ -138,6 +138,7 @@ export async function publicProduct(db: DbLike, slug: string, code: string) {
 
   const margin: MarginSetting = { type: item.marginType, value: item.marginValue };
   const options = p.variants.map((v) => ({
+    id: v.id,
     label: v.label,
     priceKobo: unitSellingPriceKobo(optionBaseKobo(p.basePriceKobo, v.priceOverrideKobo), margin),
     inStock: v.stock > 0,

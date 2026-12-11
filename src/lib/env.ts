@@ -36,6 +36,17 @@ const schema = z
     /** Public base URL for stored objects, e.g. https://media.campusplug.ng (an R2 custom domain or CDN). */
     S3_PUBLIC_BASE_URL: z.string().url().optional(),
 
+    /** Who collects payments (one-time bank accounts per order, DECISIONS D23). */
+    PAYMENT_PROVIDER: z.enum(["mock", "opay", "paystack"]).default("mock"),
+    OPAY_MERCHANT_ID: z.string().optional(),
+    OPAY_SECRET_KEY: z.string().optional(),
+    /** https://testapi.opaycheckout.com (sandbox) or https://liveapi.opaycheckout.com (live). */
+    OPAY_BASE_URL: z.string().url().default("https://testapi.opaycheckout.com"),
+    PAYSTACK_SECRET_KEY: z.string().optional(),
+    PAYSTACK_BASE_URL: z.string().url().default("https://api.paystack.co"),
+    /** Bearer token for /api/cron/run, for hosts that run scheduled jobs over HTTP. Leave empty to disable it. */
+    CRON_SECRET: z.string().min(32, "CRON_SECRET must be at least 32 characters").optional().or(z.literal("").transform(() => undefined)),
+
     /** Lets a production build expose the mock SMS outbox. For CI/E2E only; never set on a real deployment. */
     ALLOW_MOCK_OUTBOX: bool,
     /** Required to run production with mock providers (e.g. a demo deployment). */
@@ -59,6 +70,15 @@ const schema = z
         code: "custom",
         message: "STORAGE_PROVIDER=s3 needs S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_PUBLIC_BASE_URL",
       });
+    }
+    if (env.PAYMENT_PROVIDER === "opay" && (!env.OPAY_MERCHANT_ID || !env.OPAY_SECRET_KEY)) {
+      ctx.addIssue({ code: "custom", message: "OPAY_MERCHANT_ID and OPAY_SECRET_KEY are required when PAYMENT_PROVIDER=opay" });
+    }
+    if (env.PAYMENT_PROVIDER === "paystack" && !env.PAYSTACK_SECRET_KEY) {
+      ctx.addIssue({ code: "custom", message: "PAYSTACK_SECRET_KEY is required when PAYMENT_PROVIDER=paystack" });
+    }
+    if (env.NODE_ENV === "production" && env.PAYMENT_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
+      ctx.addIssue({ code: "custom", message: "PAYMENT_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true" });
     }
     if (env.NODE_ENV === "production" && env.SMS_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
       ctx.addIssue({ code: "custom", message: "SMS_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true" });
@@ -90,4 +110,9 @@ export function resetEnvCache() {
 /** The mock SMS outbox is readable over HTTP only when no real SMS can be sent and we are not on a real deployment. */
 export function isMockOutboxExposed(e: Env = env()): boolean {
   return e.SMS_PROVIDER === "mock" && (e.NODE_ENV !== "production" || e.ALLOW_MOCK_OUTBOX);
+}
+
+/** "Pretend to pay" in test mode: only with mock payments, and on a real deployment only with ALLOW_MOCK_OUTBOX. */
+export function isMockPaymentExposed(e: Env = env()): boolean {
+  return e.PAYMENT_PROVIDER === "mock" && (e.NODE_ENV !== "production" || e.ALLOW_MOCK_OUTBOX);
 }

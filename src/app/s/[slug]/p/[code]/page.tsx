@@ -37,8 +37,8 @@ export async function generateMetadata({ params }: PageProps<"/s/[slug]/p/[code]
 }
 
 /**
- * A product page reached from a reseller's share link. Shows the selling price only. Ordering (option
- * picker, checkout) is added in Milestone 4; the page is here now so every shared link lands somewhere.
+ * A product page reached from a reseller's share link. Shows the selling price only. "Order now" is a
+ * plain GET form (works without JavaScript) that opens checkout with the chosen option.
  */
 export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[code]">) {
   const { slug, code } = await params;
@@ -69,6 +69,9 @@ export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[co
   const url = `${env().APP_URL}/s/${p.store.slug}/p/${p.code}`;
   const delivery = p.delivery.filter((d) => d.onStoreCampus);
   const shownDelivery = delivery.length > 0 ? delivery : p.delivery;
+  // Ordering needs stock, an open store and somewhere the supplier delivers.
+  const orderable = !p.soldOut && !p.store.isPaused && p.delivery.length > 0;
+  const firstInStock = p.options.findIndex((o) => o.inStock);
 
   return (
     <article className="space-y-5">
@@ -113,7 +116,40 @@ export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[co
 
       {p.store.isPaused && <Alert tone="warning">{p.store.pauseMessage ?? t("store.paused")}</Alert>}
 
-      {p.showOptions && (
+      {orderable ? (
+        <form action={`/s/${p.store.slug}/p/${p.code}/checkout`} method="get">
+          <Card className="space-y-3">
+            {p.showOptions ? (
+              <fieldset className="space-y-2">
+                <legend className="mb-2 font-bold">{t("product.chooseOption")}</legend>
+                {p.options.map((o, i) => (
+                  <label
+                    key={o.id}
+                    className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 ring-1 ring-stone-200 has-[:checked]:bg-brand-50 has-[:checked]:ring-2 has-[:checked]:ring-brand-500 ${o.inStock ? "" : "opacity-50"}`}
+                  >
+                    <input type="radio" name="option" value={o.id} required disabled={!o.inStock} defaultChecked={i === firstInStock} className="size-5 accent-brand-600" />
+                    <span className="flex-1">
+                      {o.label}
+                      {!o.inStock && <span className="block text-xs text-stone-500">{t("product.soldOut")}</span>}
+                      {o.lowStock && <span className="block text-xs text-accent-700">{t("product.onlyLeft", { count: o.lowStock })}</span>}
+                    </span>
+                    <span className="font-semibold tabular-nums">{formatNaira(o.priceKobo)}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <>
+                <input type="hidden" name="option" value={p.options[0]?.id} />
+                {p.options[0]?.lowStock && <p className="text-sm text-accent-700">{t("product.onlyLeft", { count: p.options[0].lowStock })}</p>}
+              </>
+            )}
+            <button type="submit" className="flex min-h-12 w-full items-center justify-center rounded-xl bg-brand-600 px-4 text-base font-semibold text-white hover:bg-brand-700">
+              {t("product.order")}
+            </button>
+            <p className="text-center text-xs text-stone-500">{t("product.orderHint")}</p>
+          </Card>
+        </form>
+      ) : p.showOptions && (
         <Card className="space-y-2">
           <h2 className="font-bold">{t("product.options")}</h2>
           <ul className="divide-y divide-stone-200">
@@ -130,8 +166,6 @@ export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[co
           </ul>
         </Card>
       )}
-
-      {!p.soldOut && !p.store.isPaused && <Alert tone="info">{t("product.orderingSoon")}</Alert>}
 
       <Card className="space-y-2">
         <h2 className="font-bold">{t("product.about")}</h2>

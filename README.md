@@ -16,8 +16,9 @@ It's a mobile-first installable web app (PWA), built for 360px screens and 3G co
 | 1. Foundation: schema, seed, phone-OTP auth, roles, PWA shell | ✅ done |
 | 2. Supplier side: products, photos, variants, stock, delivery fees | ✅ done |
 | 3. Reseller side: catalogue, margin calculator, my store, storefront, WhatsApp share and share picture | ✅ done |
-| 4. Checkout & payments | next |
-| 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
+| 4. Checkout & payments: checkout with phone OTP, bank transfer to a one-time account, pay on delivery, tracking, reconciliation, boosts | ✅ done |
+| 5. Fulfilment & payouts | next |
+| 6. Trust & admin · 7. Polish | planned |
 
 What works today:
 
@@ -36,8 +37,15 @@ What works today:
   WhatsApp message (title, price, campus, link) and a share picture (1080px JPEG under 100 KB) to post on
   WhatsApp Status.
 - **Buyers:** the reseller's storefront `/s/<store>` and product pages with photos, options, "Only 3 left"
-  hints and delivery options for the store's campus, at the reseller's selling price only. Ordering opens in
-  Milestone 4; for now the product page says so.
+  hints and delivery options for the store's campus, at the reseller's selling price only. "Order now" opens
+  checkout: option and quantity, campus and the supplier's delivery methods (pickup point, hostel or department,
+  another campus), name and phone (confirmed with an SMS code), then **bank transfer** to a one-time account valid
+  for 30 minutes, or **pay on delivery** where the supplier allows it (orders up to ₦10,000, or more after 3
+  completed orders). The buyer gets a private tracking link `/o/<token>` by SMS, showing the account to pay into,
+  a countdown, "I've sent the money", and then the order's progress. Under-, over- and late payments are handled
+  and any money owed back is recorded (sent in Milestone 6).
+- **Suppliers (M4):** buy a boost for a live product by bank transfer; it starts once paid, or when the current
+  boost ends. New orders are texted to the supplier and the reseller.
 
 Fees: CampusPlug takes 10% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
 supplier arranges delivery and receives the delivery fee. See [`docs/PLAN.md`](docs/PLAN.md) §3.
@@ -69,7 +77,15 @@ npm run db:seed        # 15 campuses, hostels, pickup points, categories + demo 
 
 # 4. Start
 npm run dev            # http://localhost:3000
+npm run worker         # optional, second terminal: payment expiry, reconciliation, boost expiry
 ```
+
+### Paying on the mock provider
+
+With `PAYMENT_PROVIDER="mock"` (the default) no real bank is involved. The payment panel on the tracking page
+(and the boost page) shows a test account number starting `99` and a **"Pretend to pay (test mode)"** button that
+makes the transfer and sends the signed webhook through the real code path. Expiry, reconciliation and boost
+expiry run in the worker: `npm run worker` in a second terminal (or `POST /api/cron/run`, see below).
 
 ### Signing in on mock SMS
 
@@ -94,11 +110,11 @@ Any other Nigerian number creates a new account and goes through onboarding. To 
 ## Tests
 
 ```bash
-npm run test:unit      # pure logic: money, fee split, margin calculator, catalogue ranking, share picture, pay on delivery, product input, images, moderation
-npm run test:int       # against a real Postgres: OTP, sessions, products, photos, delivery rates, catalogue filters and boosts, reseller stores, buyer pages, DB guards
+npm run test:unit      # pure logic: money, fee split and kobo rounding, order quotes, payment providers (signatures, parsing), margin calculator, catalogue ranking, share picture, pay on delivery, product input, images, moderation
+npm run test:int       # against a real Postgres: OTP, sessions, products, photos, delivery rates, catalogue filters and boosts, reseller stores, buyer pages, checkout, payments (exact, under, over, late, replayed and forged webhooks, reconciliation, expiry), ledger balance, boosts, DB guards
 npm test               # both
 
-npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers
+npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers (checkout and payment included)
 ```
 
 - Integration tests **drop and recreate** the database in `TEST_DATABASE_URL` on every run, applying every
@@ -114,8 +130,8 @@ npm run build && npm run test:e2e    # Playwright at 360px against a production 
 
 ```
 prisma/
-  schema.prisma          data model for all milestones (34 tables)
-  migrations/            init + db_guards (money CHECKs, append-only ledger, zero-sum trigger)
+  schema.prisma          data model for all milestones (37 tables)
+  migrations/            init + db_guards (money CHECKs, append-only ledger, zero-sum trigger) + later milestones
   seed.ts, seed-data.ts  idempotent seed
 src/
   app/                   routes: pages, loading skeletons, API route handlers, manifest
@@ -126,13 +142,18 @@ src/
     catalogue/           products, variants, photos, delivery rates; reseller catalogue search and boost ranking
     storefront/          reseller store management, buyer-facing store and product pages, share picture
     images/              upload size limit, type sniffing, resizing to WebP
-    money/, ledger/      fee split, pay-on-delivery rules, balances (grows in M3–M5)
+    money/, ledger/      fee split, pay-on-delivery rules, keyed double-entry postings, balances
+    orders/              checkout, the tracking page's data, SMS notifications
+    payments/            applying verified payments (wrong amounts, late), webhooks, reconciliation
+    boosts/              boost purchases and expiry
+    jobs/                scheduled jobs (run by `npm run worker` or POST /api/cron/run)
     providers/sms/       SMS interface + mock, Termii (SMS and WhatsApp), Africa's Talking
+    providers/payments/  payment interface + mock bank, OPay, Paystack
     providers/storage/   local disk (served from /media) and S3-compatible storage
   generated/prisma/      Prisma client (generated, git-ignored)
 public/sw.js             hand-written service worker
 tests/                   unit/, integration/, e2e/, support/
-scripts/                 admin:grant, assets:generate, test DB bootstrap
+scripts/                 admin:grant, assets:generate, test DB bootstrap, worker
 ```
 
 ## Configuration
@@ -147,11 +168,16 @@ Everything is in [`.env.example`](.env.example), with comments. The important on
 | `WHATSAPP_OTP_ENABLED` | Shows "Send via WhatsApp" at sign-in (Termii's WhatsApp OTP channel) |
 | `TRUSTED_PROXY_HOPS` | Proxies in front of the app, for the per-IP OTP limit (1 on Vercel/Render/Fly/Nginx) |
 | `STORAGE_PROVIDER`, `UPLOAD_DIR`, `S3_*` | Where product photos are kept: local disk or an S3-compatible bucket (R2, Spaces, S3) |
+| `PAYMENT_PROVIDER` | `mock` · `opay` · `paystack`; plus `OPAY_MERCHANT_ID`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL` or `PAYSTACK_SECRET_KEY`. Set the provider's webhook to `<APP_URL>/api/webhooks/payments/opay` or `/paystack` |
+| `CRON_SECRET` | 32+ characters. Turns on `POST /api/cron/run` (Bearer token) for hosts that can't run `npm run worker` |
 | `ALLOW_MOCK_PROVIDERS`, `ALLOW_MOCK_OUTBOX` | Let a production build run on mocks (demo/CI only, never on the real site) |
 | `SEED_DEMO_DATA` | Seed demo users and products in production (they're always seeded in development) |
 
-Payment (OPay, Paystack) and KYC variables arrive with milestones 4 and 6.
-Each provider has a mock, so the app always runs with no real keys.
+KYC variables arrive with Milestone 6. Each provider has a mock, so the app always runs with no real keys.
+
+**Before taking real money:** the OPay and Paystack clients are written from their public docs and tested
+against recorded responses, not yet against their sandboxes. Run a sandbox payment end to end with each, and
+confirm with OPay the points listed in DECISIONS D47.
 
 ## Security and privacy notes (so far)
 
@@ -165,6 +191,12 @@ Each provider has a mock, so the app always runs with no real keys.
 - NDPA: consent is recorded with the notice version; account deletion removes personal data and keeps
   anonymised financial records (DECISIONS D10). The service worker caches only public pages (home,
   storefronts, product pages, legal), never dashboards or account pages, and clears its page cache on sign-out.
+- Payments: a webhook's signature is checked and the event stored once, but money only moves after asking the
+  provider for the payment's status; amounts are never taken from the webhook. Payment rows are locked while
+  applied and every ledger posting is keyed, so webhooks, "I've sent the money" and the worker can race safely.
+- Tracking links are random 32-character tokens: `noindex`, `no-referrer`, `no-store`, not cached offline, and
+  they never show the supplier. Checkout needs an SMS code (or being signed in with that number); a number can
+  have at most 3 unpaid orders at once.
 - Buyer pages and share pictures show only the selling price: never the supplier's price, the reseller's
   margin or the platform fee, and never the supplier. Store actions take the store from the session, so one
   reseller can't touch another's products (404).
@@ -177,4 +209,5 @@ Full deployment notes come in Milestone 7. In short: any Node 22 host (Vercel, R
 managed Postgres. On a serverless host use `STORAGE_PROVIDER=s3`, since local files don't persist there.
 Run `npm run db:deploy` on release, then `npm run db:seed` once (reference data only, unless
 `SEED_DEMO_DATA=true`). Set a real `SMS_PROVIDER` with its keys; production refuses to start on mock SMS
-unless `ALLOW_MOCK_PROVIDERS=true`.
+unless `ALLOW_MOCK_PROVIDERS=true`, and the same goes for `PAYMENT_PROVIDER`. Run `npm run worker` as a second
+process, or have the host's scheduler call `POST /api/cron/run` every minute with `CRON_SECRET`.

@@ -276,3 +276,89 @@ campus" (page, WhatsApp message, picture) is only said when the supplier deliver
 Both joined their default classes with the caller's, so `p-0`, `bg-brand-50` or `rounded-none` could lose to the
 default depending on stylesheet order (the dashboard's green tile was white). A background, padding, ring colour
 or rounding passed in now replaces the default instead of competing with it.
+
+## Milestone 4: Checkout and payments
+
+### D42. One product per order, priced on the server
+An order is one option of one product, any quantity up to 20, from one store (PLAN open question 3: one supplier per
+order). Checkout is one page: option and quantity, campus and the supplier's delivery methods for it (a pickup point
+must be chosen; hostel delivery needs a hostel or a place, plus a room or note; other-campus delivery needs an
+address), name and phone, then bank transfer or pay on delivery. The browser's totals are a preview; the server
+recomputes every price from the database (`quoteOrder` in `src/lib/order-quote.ts`, the same function the form uses),
+snapshots the fee settings on the order, and the DB CHECKs re-verify the arithmetic. The product page's "Order now"
+is a plain GET form, so it works before JavaScript loads.
+
+### D43. Proving the buyer's phone
+Buyers don't need an account. Their number is proved with a 6-digit code (purpose CHECKOUT, same limits as sign-in:
+60 s cooldown, 5 codes per phone and 20 per IP per hour, 5 wrong attempts), or by being signed in with that same
+number. The code is checked last, after everything else is valid, so a typo elsewhere doesn't burn it. If an active
+account owns the number, the order is linked to it. A phone may have at most 3 transfer orders waiting for payment at
+once: each one holds stock for up to 30 minutes, so this stops one number from emptying a shop.
+
+### D44. The tracking link is the receipt
+Each order gets a random 32-character token; `/o/<token>` shows its status, items, totals, delivery and updates,
+and the account to pay into while payment is due. The link is texted to the buyer and anyone holding it can read the
+order (like a paper receipt), so the page is `noindex`, sent with `Referrer-Policy: no-referrer` and
+`Cache-Control: private, no-store`, isn't cached by the service worker, and never shows the supplier, their price or
+the margin. Buyers sign in to nothing.
+
+### D45. Stock is held when the order is placed; pay-on-delivery orders start as PLACED
+Placing an order takes the stock straight away (a conditional decrement, so two buyers can't get the last one). A
+transfer order waits in `PENDING_PAYMENT` for 30 minutes (`paymentTimeoutMinutes`); with nothing received 2 minutes
+after that, it's cancelled and the stock goes back. A pay-on-delivery order starts in a new status, `PLACED`, until
+the supplier accepts it in Milestone 5 (PLAN §5 had it start at `supplier_accepted`, but the supplier has to see and
+accept it first). `PLACED` counts as a supplier to-do and as the reseller's pending earnings. Cancelled and unpaid
+orders don't count as sales.
+
+### D46. Money moves only on the provider's word, and wrong amounts are handled
+A webhook is only a hint: its signature is checked, it's stored once per event (a replay returns 200 and does
+nothing), and then the provider is asked for the payment's status. That answer is applied in one transaction that
+locks the payment row; every ledger posting has an idempotency key. The reconciliation job asks the same question for
+open payments a minute old or more, so a lost webhook only delays things. What's applied:
+
+| Received | Result | Ledger |
+|---|---|---|
+| exactly the amount | order `PAID_ESCROW` | `BUYER_PAYMENTS` → `ESCROW` |
+| more | order paid, the excess owed back (`OVERPAID`) | `BUYER_PAYMENTS` → `ESCROW` + `REFUNDS` |
+| less | order cancelled, stock back, everything owed back (`UNDERPAID`) | `BUYER_PAYMENTS` → `REFUNDS` |
+| after the window closed | order back on if its stock can be taken again, else all owed back (`LATE`) | as paid, or → `REFUNDS` |
+| more money on a payment already settled | owed back | `BUYER_PAYMENTS` → `REFUNDS` |
+| a gateway fee reported | absorbed by the platform (open question 2 is still open) | `GATEWAY_FEES` → `BUYER_PAYMENTS` |
+
+An underpaid order is cancelled at once instead of waiting for a top-up (PLAN §4 said "stays unpaid"): the account is
+one-time, the stock is released for other buyers, and the buyer can simply order again. Money owed back is recorded on
+the payment (`refundDueKobo`, `issue`) and in `REFUNDS`, the buyer is told by SMS and on the tracking page, and the
+refund is sent in Milestone 6 with the rest of the refund tooling.
+
+### D47. Payment providers
+`PaymentGateway` (`src/server/providers/payments/`) has three methods: create a one-time transfer account, verify a
+reference, and parse/verify a webhook. `PAYMENT_PROVIDER` picks mock (default), OPay or Paystack; webhooks go to
+`/api/webhooks/payments/<opay|paystack>`, and the other segments return 404. Each payment remembers its provider, so
+switching providers never misroutes an old payment; open payments of the previous provider simply expire. An account is
+never shown for longer than our own window: the provider's expiry is capped at ours. Notes per provider:
+- **OPay** (Cashier `BankTransfer`): written from OPay's public docs, not yet run against their sandbox. Requests are
+  signed with HMAC-SHA512 of the body; callbacks with HMAC-SHA3-512 over OPay's field template. To confirm with OPay
+  before going live: which key signs the status query (the docs disagree), that `amount.total` is in kobo, and how a
+  partial transfer is reported. OPay returns no account name, so the page shows "CampusPlug".
+- **Paystack** (Charge API, `bank_transfer`): also not yet run against test mode. Paystack needs an email on every
+  charge; buyers don't give one, so a per-payment placeholder on our own domain is sent, never the buyer's phone.
+- **Mock:** an in-memory bank with test account numbers starting `99`, signed webhooks, and a "pretend to pay" action.
+A provider failure when opening the account cancels the order (stock back) and tells the buyer nothing was charged.
+
+### D48. Boosts are bought by bank transfer
+On their product's page a supplier picks a boost plan and gets a one-time account, as buyers do. The boost becomes
+`ACTIVE` once paid; bought while another boost on that product runs, it starts when that one ends. Unpaid boosts are
+cancelled with the payment window. Only the supplier's own live products can be boosted. Paying from the supplier's
+balance comes with payouts in Milestone 5 (PLAN §3 already has the posting).
+
+### D49. Scheduled jobs: a worker, or a cron call
+`npm run worker` runs the jobs every minute: reconcile open payments, expire unpaid orders and boosts, and mark ended
+boosts `EXPIRED`. Hosts without a long-running process can call `POST /api/cron/run` with
+`Authorization: Bearer $CRON_SECRET` instead (404 when `CRON_SECRET` isn't set). Both are safe to run at the same time
+as webhooks: every step locks the payment it changes. Buyers, suppliers and resellers are texted when an order is
+placed, paid, cancelled or owes money back (one `Notification` row per text; a failed SMS doesn't undo anything).
+
+### D50. Test mode
+With the mock provider (outside production, or with `ALLOW_MOCK_OUTBOX` on a demo build) the payment panel shows
+"Pretend to pay (test mode)". It calls `/api/dev/payments/simulate`, which makes a mock transfer and feeds its signed
+webhook through the same code path a real provider's takes. Both disappear with a real provider.

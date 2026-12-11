@@ -74,7 +74,7 @@ test.describe("Milestone 3: reseller side", () => {
     await expect(page).toHaveURL(new RegExp(`/s/${slug}/p/${code}$`));
     await expect(page.getByRole("heading", { name: "Plantain chips (pack of 10)" })).toBeVisible();
     await expect(page.getByText("₦2,800").first()).toBeVisible();
-    await expect(page.getByText(/ordering on campusplug opens soon/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Order now" })).toBeVisible();
     await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", new RegExp(`/s/${slug}/p/${code}/card$`));
     const buyerText = await page.locator("main").innerText();
     expect(buyerText).not.toContain("₦2,500");
