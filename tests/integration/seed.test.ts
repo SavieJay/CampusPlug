@@ -33,6 +33,26 @@ describe("seed", () => {
     }
   });
 
+  it("re-seeding never undoes what admins changed (campus names, places, boost plans)", async () => {
+    const campus = await db.campus.findUniqueOrThrow({ where: { slug: "unn" } });
+    const hostel = await db.hostel.findFirstOrThrow({ where: { campusId: campus.id } });
+    const plan = await db.boostPlan.findFirstOrThrow({ orderBy: { sortOrder: "asc" } });
+    const [plans, hostels] = [await db.boostPlan.count(), await db.hostel.count({ where: { campusId: campus.id } })];
+    try {
+      await db.campus.update({ where: { id: campus.id }, data: { name: "University of Nigeria (edited)" } });
+      await db.hostel.update({ where: { id: hostel.id }, data: { name: `${hostel.name} (renamed)` } });
+      await db.boostPlan.update({ where: { id: plan.id }, data: { name: `${plan.name} (renamed)` } });
+      await seed(db, { demo: true });
+      expect((await db.campus.findUniqueOrThrow({ where: { id: campus.id } })).name).toBe("University of Nigeria (edited)");
+      expect(await db.hostel.count({ where: { campusId: campus.id } })).toBe(hostels);
+      expect(await db.boostPlan.count()).toBe(plans);
+    } finally {
+      await db.campus.update({ where: { id: campus.id }, data: { name: campus.name } });
+      await db.hostel.update({ where: { id: hostel.id }, data: { name: hostel.name } });
+      await db.boostPlan.update({ where: { id: plan.id }, data: { name: plan.name } });
+    }
+  });
+
   it("every demo product has at least one variant and an image", async () => {
     const products = await db.product.findMany({
       where: { slug: { in: DEMO_PRODUCTS.map((p) => p.slug) } },

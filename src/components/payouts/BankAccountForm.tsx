@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { api } from "../api";
 import { Alert, Button, Field, Input, Select } from "../ui";
 
@@ -24,6 +25,7 @@ export function BankAccountForm({
   endpoints = PAYOUT_ENDPOINTS,
   why = "To keep your earnings safe",
   saveLabel = "Save bank account",
+  locale = "en",
 }: {
   banks: Bank[];
   phoneHint: string;
@@ -32,7 +34,10 @@ export function BankAccountForm({
   endpoints?: Endpoints;
   why?: string;
   saveLabel?: string;
+  /** The buyer's language on the refund form; payouts stay English. */
+  locale?: Locale;
 }) {
+  const t = translator(locale);
   const router = useRouter();
   const [step, setStep] = useState<Step>("details");
   const [bankCode, setBankCode] = useState("");
@@ -87,9 +92,9 @@ export function BankAccountForm({
     <div className="space-y-3">
       {step === "details" && (
         <form onSubmit={(e) => void check(e)} className="space-y-3">
-          <Field label="Bank" htmlFor="bankCode" error={fields.bankCode}>
+          <Field label={t("bank.bank")} htmlFor="bankCode" error={fields.bankCode}>
             <Select id="bankCode" value={bankCode} onChange={(e) => setBankCode(e.target.value)} aria-invalid={fields.bankCode ? true : undefined}>
-              <option value="">Choose your bank</option>
+              <option value="">{t("bank.choose")}</option>
               {banks.map((b) => (
                 <option key={b.code} value={b.code}>
                   {b.name}
@@ -97,7 +102,7 @@ export function BankAccountForm({
               ))}
             </Select>
           </Field>
-          <Field label="Account number" htmlFor="accountNumber" error={fields.accountNumber} hint="10 digits (NUBAN)">
+          <Field label={t("bank.accountNumber")} htmlFor="accountNumber" error={fields.accountNumber} hint={t("bank.accountHint")}>
             <Input
               id="accountNumber"
               inputMode="numeric"
@@ -113,11 +118,11 @@ export function BankAccountForm({
           <div className="flex gap-2">
             {onCancel && (
               <Button type="button" variant="secondary" onClick={onCancel}>
-                Cancel
+                {t("bank.cancel")}
               </Button>
             )}
             <Button type="submit" className="flex-1" disabled={busy || !bankCode || accountNumber.replace(/\s/g, "").length !== 10}>
-              {busy ? "Checking…" : "Check account"}
+              {busy ? t("bank.checking") : t("bank.check")}
             </Button>
           </div>
         </form>
@@ -136,14 +141,14 @@ export function BankAccountForm({
 
       {step === "confirm" && (
         <>
-          <p className="text-sm text-stone-700">Is this your account? {why}, we&apos;ll text a code to {phoneHint} to confirm it&apos;s you.</p>
+          <p className="text-sm text-stone-700">{t("bank.confirm", { why, phone: phoneHint })}</p>
           {error && <Alert tone="error">{error}</Alert>}
           <div className="flex gap-2">
             <Button type="button" variant="secondary" disabled={busy} onClick={() => setStep("details")}>
-              Change
+              {t("bank.change")}
             </Button>
             <Button type="button" className="flex-1" disabled={busy} onClick={() => void sendCode()}>
-              {busy ? "Sending…" : "Yes, send me a code"}
+              {busy ? t("bank.sending") : t("bank.sendCode")}
             </Button>
           </div>
         </>
@@ -151,7 +156,7 @@ export function BankAccountForm({
 
       {step === "code" && (
         <form onSubmit={(e) => void save(e)} className="space-y-3">
-          <Field label="Code from SMS" htmlFor="otpCode" error={fields.otpCode} hint={`We sent a 6-digit code to ${phoneHint}.`}>
+          <Field label={t("bank.codeLabel")} htmlFor="otpCode" error={fields.otpCode} hint={t("bank.codeHint", { phone: phoneHint })}>
             <Input
               id="otpCode"
               inputMode="numeric"
@@ -165,10 +170,10 @@ export function BankAccountForm({
           </Field>
           {error && <Alert tone="error">{error}</Alert>}
           <Button type="submit" block disabled={busy || otpCode.length !== 6}>
-            {busy ? "Saving…" : saveLabel}
+            {busy ? t("bank.saving") : saveLabel}
           </Button>
           <Button type="button" variant="ghost" block disabled={busy} onClick={() => void sendCode()}>
-            Send a new code
+            {t("bank.resend")}
           </Button>
         </form>
       )}

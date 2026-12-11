@@ -76,6 +76,14 @@ describe("order state machine", () => {
     expect(nextStatus("OUT_FOR_DELIVERY", "auto_complete", "system", paid)).toBeNull();
   });
 
+  it("a pay-on-delivery buyer can only confirm after the supplier marks it delivered", () => {
+    // Completing takes the reseller's profit from the supplier's balance: not before the handover (security review, D71).
+    expect(nextStatus("OUT_FOR_DELIVERY", "buyer_confirm", "buyer", pod)).toBeNull();
+    expect(nextStatus("READY_FOR_PICKUP", "buyer_confirm", "buyer", pod)).toBeNull();
+    expect(nextStatus("DELIVERED", "buyer_confirm", "buyer", pod)).toBe("COMPLETED");
+    expect(nextStatus("OUT_FOR_DELIVERY", "deliver_with_code", "supplier", pod)).toBe("COMPLETED");
+  });
+
   it("each actor can only do their own actions", () => {
     expect(nextStatus("PAID_ESCROW", "accept", "runner", paid)).toBeNull();
     expect(nextStatus("PAID_ESCROW", "accept", "buyer", paid)).toBeNull();

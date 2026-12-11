@@ -95,6 +95,8 @@ export async function orderForTracking(db: DbLike, token: string, secret: string
       place: o.pickupPoint ? `${o.pickupPoint.name}${o.pickupPoint.description ? ` (${o.pickupPoint.description})` : ""}` : (o.hostel?.name ?? null),
       note: o.deliveryNote,
     },
+    /** The raw cancel code, so the page can show the reason in the buyer's language. */
+    cancelReasonCode: o.cancelReason,
     cancelReason: o.cancelReason ? (CANCEL_TEXT[o.cancelReason] ?? CANCEL_REASON_TEXT[o.cancelReason] ?? o.cancelReason) : null,
     trackingNote: o.trackingNote,
     autoCompleteAt: o.autoCompleteAt,
@@ -110,7 +112,8 @@ export async function orderForTracking(db: DbLike, token: string, secret: string
       statusLabel: DISPUTE_STATUS_LABEL[o.dispute.status],
       canWithdraw: o.dispute.status === "OPEN" && availableActions(o.status as FlowStatus, "buyer", flow).includes("withdraw_dispute"),
     },
-    refunds,
+    // A tracking link can be forwarded: only the last 4 digits of the refund account leave the server.
+    refunds: refunds.map((r) => ({ ...r, accountName: null, accountNumber: r.accountNumber ? `••••••${r.accountNumber.slice(-4)}` : null })),
     rating,
     payment: o.payment && {
       ...o.payment,

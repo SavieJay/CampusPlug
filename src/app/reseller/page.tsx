@@ -125,13 +125,12 @@ export default async function ResellerPage() {
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex min-h-9 items-center text-sm font-semibold text-[#187a42] hover:underline"
-                          aria-label={`Share ${item.title} on WhatsApp`}
                         >
-                          Share on WhatsApp
+                          Share on WhatsApp<span className="sr-only">: {item.title}</span>
                         </a>
                       )}
                       <Link href={`/reseller/catalogue/${item.productId}`} className="inline-flex min-h-9 items-center text-sm font-semibold text-brand-700 hover:underline">
-                        Edit price
+                        Edit price<span className="sr-only">: {item.title}</span>
                       </Link>
                       <StoreItemControls itemId={item.id} title={item.title} first={i === 0} last={i === store.items.length - 1} />
                     </div>

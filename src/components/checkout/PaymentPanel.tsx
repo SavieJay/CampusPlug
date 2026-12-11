@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { formatNaira, type Kobo } from "@/lib/money";
 import { api } from "../api";
 import { Alert, Button, Card } from "../ui";
@@ -16,6 +17,8 @@ export type PaymentPanelProps = {
   checkUrl: string;
   /** Test mode only: the payment reference for the "pretend to pay" button. */
   testReference: string | null;
+  /** The payer's language; English when left out (the supplier boost page). */
+  locale?: Locale;
 };
 
 const POLL_MS = 6_000;
@@ -30,6 +33,7 @@ function remaining(expiresAt: string) {
  */
 export function PaymentPanel(p: PaymentPanelProps) {
   const router = useRouter();
+  const t = translator(p.locale ?? "en");
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [copied, setCopied] = useState<"account" | "amount" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,15 +42,15 @@ export function PaymentPanel(p: PaymentPanelProps) {
   useEffect(() => {
     const tick = () => setSecondsLeft(remaining(p.expiresAt));
     tick();
-    const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
   }, [p.expiresAt]);
 
   useEffect(() => {
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       if (document.visibilityState === "visible") router.refresh();
     }, POLL_MS);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   }, [router]);
 
   async function copy(what: "account" | "amount", text: string) {
@@ -55,7 +59,7 @@ export function PaymentPanel(p: PaymentPanelProps) {
       setCopied(what);
       setTimeout(() => setCopied(null), 2000);
     } catch {
-      setMessage({ tone: "info", text: `Copy it by hand: ${text}` });
+      setMessage({ tone: "info", text: t("pay.copyByHand", { text }) });
     }
   }
 
@@ -69,7 +73,7 @@ export function PaymentPanel(p: PaymentPanelProps) {
       return;
     }
     if (res.data.status === "PENDING_PAYMENT") {
-      setMessage({ tone: "info", text: "We haven't received it yet. Transfers can take a few minutes; this page updates by itself." });
+      setMessage({ tone: "info", text: t("pay.notYet") });
     }
     router.refresh();
   }
@@ -91,65 +95,65 @@ export function PaymentPanel(p: PaymentPanelProps) {
   return (
     <Card className="space-y-4 ring-2 ring-brand-500">
       <div>
-        <h2 className="text-lg font-bold">Pay by bank transfer</h2>
-        <p className="text-sm text-stone-600">From any bank app. Send the exact amount to this account, once.</p>
+        <h2 className="text-lg font-bold">{t("pay.title")}</h2>
+        <p className="text-sm text-stone-600">{t("pay.subtitle")}</p>
       </div>
       <dl className="space-y-3">
         <div>
-          <dt className="text-sm text-stone-500">Amount</dt>
+          <dt className="text-sm text-stone-500">{t("pay.amount")}</dt>
           <dd className="flex items-center justify-between gap-3">
             <span className="text-2xl font-bold tabular-nums" data-testid="pay-amount">
               {formatNaira(p.amountKobo)}
             </span>
             <button type="button" onClick={() => void copy("amount", nairaPlain)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-700 ring-1 ring-stone-300">
-              {copied === "amount" ? "Copied" : "Copy"}
+              {copied === "amount" ? t("pay.copied") : t("pay.copy")}
             </button>
           </dd>
         </div>
         <div>
-          <dt className="text-sm text-stone-500">Account number</dt>
+          <dt className="text-sm text-stone-500">{t("pay.accountNumber")}</dt>
           <dd className="flex items-center justify-between gap-3">
             <span className="font-mono text-2xl font-bold tracking-wider" data-testid="pay-account">
               {p.accountNumber}
             </span>
             <button type="button" onClick={() => void copy("account", p.accountNumber)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-700 ring-1 ring-stone-300">
-              {copied === "account" ? "Copied" : "Copy"}
+              {copied === "account" ? t("pay.copied") : t("pay.copy")}
             </button>
           </dd>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <dt className="text-sm text-stone-500">Bank</dt>
+            <dt className="text-sm text-stone-500">{t("pay.bank")}</dt>
             <dd className="font-semibold">{p.bankName}</dd>
           </div>
           <div>
-            <dt className="text-sm text-stone-500">Account name</dt>
+            <dt className="text-sm text-stone-500">{t("pay.accountName")}</dt>
             <dd className="font-semibold">{p.accountName}</dd>
           </div>
         </div>
       </dl>
       <p className="text-sm" aria-live="off">
         {expired ? (
-          <span className="font-semibold text-red-700">This account has expired. If you already sent the money, wait a moment while we match it.</span>
+          <span className="font-semibold text-red-700">{t("pay.expired")}</span>
         ) : (
           <>
-            This account works for{" "}
+            {t("pay.timeBefore")}{" "}
             <span className="font-semibold tabular-nums">
               {mm}:{ss}
             </span>{" "}
-            more. Don&apos;t send money after that.
+            {t("pay.timeAfter")}
           </>
         )}
       </p>
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
       <Button type="button" block variant="secondary" disabled={busy} onClick={() => void check()}>
-        {busy ? "Checking…" : "I've sent the money"}
+        {busy ? t("pay.checking") : t("pay.sent")}
       </Button>
       {p.testReference && !expired && (
         <div className="space-y-2 rounded-xl border border-dashed border-amber-400 bg-amber-50 p-3">
-          <p className="text-sm text-amber-900">Test mode: no real bank is connected. This button pretends the transfer arrived.</p>
+          <p className="text-sm text-amber-900">{t("pay.testNote")}</p>
           <Button type="button" block variant="secondary" disabled={busy} onClick={() => void pretendToPay()}>
-            Pretend to pay (test mode)
+            {t("pay.pretend")}
           </Button>
         </div>
       )}

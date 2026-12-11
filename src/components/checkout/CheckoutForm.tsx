@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { formatNaira, type Kobo } from "@/lib/money";
 import { formatNgPhone, normalizeNgPhone } from "@/lib/phone";
 import { api } from "../api";
@@ -29,12 +30,8 @@ export type CheckoutProps = {
   initial: { optionId: string | null; quantity: number; name: string; phone: string };
   /** The signed-in user's number: no code needed when ordering with it. */
   signedInPhone: string | null;
-};
-
-const METHOD_LABEL: Record<Method, string> = {
-  PICKUP_POINT: "Pick it up at a pickup point",
-  CAMPUS_DELIVERY: "Delivered to my hostel or department",
-  SUPPLIER_ARRANGED: "Sent to another campus or address",
+  /** The buyer's language; English when left out. */
+  locale?: Locale;
 };
 
 /**
@@ -44,6 +41,7 @@ const METHOD_LABEL: Record<Method, string> = {
  */
 export function CheckoutForm(props: CheckoutProps) {
   const router = useRouter();
+  const t = translator(props.locale ?? "en");
   const { options, campuses } = props;
   const [optionId, setOptionId] = useState(props.initial.optionId ?? options.find((o) => o.maxQuantity > 0)?.id ?? "");
   const [quantity, setQuantity] = useState(props.initial.quantity);
@@ -75,8 +73,8 @@ export function CheckoutForm(props: CheckoutProps) {
 
   useEffect(() => {
     if (resendIn <= 0) return;
-    const t = setTimeout(() => setResendIn((s) => s - 1), 1000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
   }, [resendIn]);
 
   const methodFields = campus?.methods ?? [];
@@ -101,7 +99,7 @@ export function CheckoutForm(props: CheckoutProps) {
 
   async function sendCode() {
     if (!phone) {
-      setErrors((e) => ({ ...e, buyerPhone: "Enter a Nigerian phone number, e.g. 0803 123 4567" }));
+      setErrors((e) => ({ ...e, buyerPhone: t("checkout.err.phone") }));
       return;
     }
     setBusy(true);
@@ -123,11 +121,11 @@ export function CheckoutForm(props: CheckoutProps) {
     if (needsCode && !codeSent) {
       // Check the easy things before texting a code.
       const missing: Record<string, string> = {};
-      if (buyerName.trim().length < 2) missing.buyerName = "Enter your name";
-      if (!phone) missing.buyerPhone = "Enter a Nigerian phone number, e.g. 0803 123 4567";
-      if (method === "PICKUP_POINT" && !pickupPointId) missing.pickupPointId = "Choose a pickup point";
-      if (method === "CAMPUS_DELIVERY" && deliveryNote.trim().length < 2) missing.deliveryNote = hostelId ? "Add your room or block" : "Say where to bring it";
-      if (method === "SUPPLIER_ARRANGED" && deliveryNote.trim().length < 5) missing.deliveryNote = "Enter the address or place";
+      if (buyerName.trim().length < 2) missing.buyerName = t("checkout.err.name");
+      if (!phone) missing.buyerPhone = t("checkout.err.phone");
+      if (method === "PICKUP_POINT" && !pickupPointId) missing.pickupPointId = t("checkout.choosePickup");
+      if (method === "CAMPUS_DELIVERY" && deliveryNote.trim().length < 2) missing.deliveryNote = hostelId ? t("checkout.err.room") : t("checkout.err.where");
+      if (method === "SUPPLIER_ARRANGED" && deliveryNote.trim().length < 5) missing.deliveryNote = t("checkout.err.address");
       if (Object.keys(missing).length > 0) {
         setErrors(missing);
         return;
@@ -175,7 +173,7 @@ export function CheckoutForm(props: CheckoutProps) {
           <h2 className="font-bold">{props.title}</h2>
         </div>
         {options.length > 1 && (
-          <Field label="Option" htmlFor="variantId" error={errors.variantId}>
+          <Field label={t("checkout.option")} htmlFor="variantId" error={errors.variantId}>
             <Select
               id="variantId"
               value={optionId}
@@ -188,13 +186,13 @@ export function CheckoutForm(props: CheckoutProps) {
               {options.map((o) => (
                 <option key={o.id} value={o.id} disabled={o.maxQuantity === 0}>
                   {o.label} · {formatNaira(o.priceKobo)}
-                  {o.maxQuantity === 0 ? " (sold out)" : ""}
+                  {o.maxQuantity === 0 ? t("checkout.soldOutSuffix") : ""}
                 </option>
               ))}
             </Select>
           </Field>
         )}
-        <Field label="Quantity" htmlFor="quantity" error={errors.quantity}>
+        <Field label={t("checkout.quantity")} htmlFor="quantity" error={errors.quantity}>
           <Select
             id="quantity"
             value={quantity}
@@ -213,9 +211,9 @@ export function CheckoutForm(props: CheckoutProps) {
       </Card>
 
       <Card className="space-y-3">
-        <h2 className="font-bold">Delivery</h2>
+        <h2 className="font-bold">{t("checkout.delivery")}</h2>
         {campuses.length > 1 && (
-          <Field label="Campus" htmlFor="campusId" error={errors.campusId}>
+          <Field label={t("checkout.campus")} htmlFor="campusId" error={errors.campusId}>
             <Select id="campusId" value={campusId} onChange={(e) => chooseCampus(e.target.value)}>
               {campuses.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -226,7 +224,7 @@ export function CheckoutForm(props: CheckoutProps) {
           </Field>
         )}
         <fieldset className="space-y-2">
-          <legend className="mb-2 text-sm font-semibold text-stone-800">How do you want it{campuses.length === 1 && campus ? ` on ${campus.shortName}` : ""}?</legend>
+          <legend className="mb-2 text-sm font-semibold text-stone-800">{campuses.length === 1 && campus ? t("checkout.howWantItOn", { campus: campus.shortName }) : t("checkout.howWantIt")}</legend>
           {methodFields.map((m) => (
             <label key={m.method} className="flex min-h-11 items-start gap-3 rounded-xl px-3 py-2 ring-1 ring-stone-200 has-[:checked]:bg-brand-50 has-[:checked]:ring-2 has-[:checked]:ring-brand-500">
               <input
@@ -241,17 +239,17 @@ export function CheckoutForm(props: CheckoutProps) {
                 className="mt-1 size-5 accent-brand-600"
               />
               <span className="flex-1">
-                {METHOD_LABEL[m.method]}
+                {t(`checkout.method.${m.method}`)}
                 {m.note && <span className="block text-sm text-stone-500">{m.note}</span>}
               </span>
-              <span className="font-semibold tabular-nums">{m.feeKobo === 0 ? "Free" : formatNaira(m.feeKobo)}</span>
+              <span className="font-semibold tabular-nums">{m.feeKobo === 0 ? t("checkout.free") : formatNaira(m.feeKobo)}</span>
             </label>
           ))}
           {errors.deliveryMethod && <p className="text-sm text-red-700">{errors.deliveryMethod}</p>}
         </fieldset>
 
         {method === "PICKUP_POINT" && campus && (
-          <Field label="Pickup point" htmlFor="pickupPointId" error={errors.pickupPointId} hint={campus.pickupPoints.find((p) => p.id === pickupPointId)?.description ?? undefined}>
+          <Field label={t("checkout.pickupPoint")} htmlFor="pickupPointId" error={errors.pickupPointId} hint={campus.pickupPoints.find((p) => p.id === pickupPointId)?.description ?? undefined}>
             <Select
               id="pickupPointId"
               value={pickupPointId}
@@ -261,7 +259,7 @@ export function CheckoutForm(props: CheckoutProps) {
                 clearError("pickupPointId");
               }}
             >
-              <option value="">Choose a pickup point</option>
+              <option value="">{t("checkout.choosePickup")}</option>
               {campus.pickupPoints.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -272,7 +270,7 @@ export function CheckoutForm(props: CheckoutProps) {
         )}
         {method === "CAMPUS_DELIVERY" && campus && (
           <>
-            <Field label="Hostel" htmlFor="hostelId" error={errors.hostelId} hint="Or leave it and say where below (e.g. your department)">
+            <Field label={t("checkout.hostel")} htmlFor="hostelId" error={errors.hostelId} hint={t("checkout.hostelHint")}>
               <Select
                 id="hostelId"
                 value={hostelId}
@@ -281,7 +279,7 @@ export function CheckoutForm(props: CheckoutProps) {
                   clearError("hostelId");
                 }}
               >
-                <option value="">Not a hostel</option>
+                <option value="">{t("checkout.notHostel")}</option>
                 {campus.hostels.map((h) => (
                   <option key={h.id} value={h.id}>
                     {h.name}
@@ -289,13 +287,13 @@ export function CheckoutForm(props: CheckoutProps) {
                 ))}
               </Select>
             </Field>
-            <Field label={hostelId ? "Room or block" : "Where to bring it"} htmlFor="deliveryNote" error={errors.deliveryNote}>
+            <Field label={hostelId ? t("checkout.room") : t("checkout.where")} htmlFor="deliveryNote" error={errors.deliveryNote}>
               <Input
                 id="deliveryNote"
                 value={deliveryNote}
                 maxLength={200}
                 aria-invalid={!!errors.deliveryNote}
-                placeholder={hostelId ? "e.g. Block C, room 214" : "e.g. Faculty of Engineering, main entrance"}
+                placeholder={hostelId ? t("checkout.roomPlaceholder") : t("checkout.wherePlaceholder")}
                 onChange={(e) => {
                   setDeliveryNote(e.target.value);
                   clearError("deliveryNote");
@@ -305,7 +303,7 @@ export function CheckoutForm(props: CheckoutProps) {
           </>
         )}
         {method === "SUPPLIER_ARRANGED" && (
-          <Field label="Address or place" htmlFor="deliveryNote" error={errors.deliveryNote} hint="The seller will tell you how it's sent and when.">
+          <Field label={t("checkout.address")} htmlFor="deliveryNote" error={errors.deliveryNote} hint={t("checkout.addressHint")}>
             <Input
               id="deliveryNote"
               value={deliveryNote}
@@ -321,8 +319,8 @@ export function CheckoutForm(props: CheckoutProps) {
       </Card>
 
       <Card className="space-y-3">
-        <h2 className="font-bold">Your details</h2>
-        <Field label="Your name" htmlFor="buyerName" error={errors.buyerName}>
+        <h2 className="font-bold">{t("checkout.details")}</h2>
+        <Field label={t("checkout.name")} htmlFor="buyerName" error={errors.buyerName}>
           <Input
             id="buyerName"
             autoComplete="name"
@@ -335,7 +333,7 @@ export function CheckoutForm(props: CheckoutProps) {
             }}
           />
         </Field>
-        <Field label="Phone number" htmlFor="buyerPhone" error={errors.buyerPhone} hint="For order updates and to arrange delivery.">
+        <Field label={t("checkout.phone")} htmlFor="buyerPhone" error={errors.buyerPhone} hint={t("checkout.phoneHint")}>
           <Input
             id="buyerPhone"
             type="tel"
@@ -353,16 +351,14 @@ export function CheckoutForm(props: CheckoutProps) {
       </Card>
 
       <Card className="space-y-3">
-        <h2 className="font-bold">Payment</h2>
+        <h2 className="font-bold">{t("checkout.payment")}</h2>
         <fieldset className="space-y-2">
-          <legend className="sr-only">How you&apos;ll pay</legend>
+          <legend className="sr-only">{t("checkout.howPay")}</legend>
           <label className="flex min-h-11 items-start gap-3 rounded-xl px-3 py-2 ring-1 ring-stone-200 has-[:checked]:bg-brand-50 has-[:checked]:ring-2 has-[:checked]:ring-brand-500">
             <input type="radio" name="paymentMethod" checked={paymentMethod === "BANK_TRANSFER"} onChange={() => setPaymentMethod("BANK_TRANSFER")} className="mt-1 size-5 accent-brand-600" />
             <span>
-              Bank transfer
-              <span className="block text-sm text-stone-500">
-                You get an account number to pay into from any bank app, valid for {props.paymentMinutes} minutes. CampusPlug holds the money until you receive your order.
-              </span>
+              {t("checkout.transfer")}
+              <span className="block text-sm text-stone-500">{t("checkout.transferHint", { minutes: props.paymentMinutes })}</span>
             </span>
           </label>
           {props.payOnDelivery.offered && (
@@ -378,10 +374,10 @@ export function CheckoutForm(props: CheckoutProps) {
                 className="mt-1 size-5 accent-brand-600"
               />
               <span>
-                Pay on delivery
+                {t("checkout.pod")}
                 <span className="block text-sm text-stone-500">
-                  Pay the seller in cash when you get it.
-                  {podOverLimit && ` For orders up to ${formatNaira(props.payOnDelivery.maxOrderKobo)}, or more once you've completed a few orders.`}
+                  {t("checkout.podHint")}
+                  {podOverLimit && t("checkout.podLimit", { amount: formatNaira(props.payOnDelivery.maxOrderKobo) })}
                 </span>
               </span>
             </label>
@@ -391,7 +387,7 @@ export function CheckoutForm(props: CheckoutProps) {
       </Card>
 
       <Card className="space-y-2" aria-live="polite">
-        <dl className="space-y-1 text-[15px]" aria-label="Order total">
+        <dl className="space-y-1 text-[15px]" aria-label={t("checkout.orderTotal")}>
           <div className="flex justify-between gap-3">
             <dt>
               {quantity} × {option?.label && options.length > 1 ? `${props.title} (${option.label})` : props.title}
@@ -399,11 +395,11 @@ export function CheckoutForm(props: CheckoutProps) {
             <dd className="shrink-0 tabular-nums">{formatNaira(itemsKobo)}</dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt>Delivery</dt>
-            <dd className="shrink-0 tabular-nums">{rate ? (rate.feeKobo === 0 ? "Free" : formatNaira(rate.feeKobo)) : "—"}</dd>
+            <dt>{t("checkout.delivery")}</dt>
+            <dd className="shrink-0 tabular-nums">{rate ? (rate.feeKobo === 0 ? t("checkout.free") : formatNaira(rate.feeKobo)) : "—"}</dd>
           </div>
           <div className="flex justify-between gap-3 border-t border-stone-200 pt-1 text-lg font-bold">
-            <dt>Total</dt>
+            <dt>{t("checkout.total")}</dt>
             <dd className="shrink-0 tabular-nums">{formatNaira(totalKobo)}</dd>
           </div>
         </dl>
@@ -411,7 +407,7 @@ export function CheckoutForm(props: CheckoutProps) {
 
       {codeSent && (
         <Card className="space-y-3 ring-brand-300">
-          <Field label="6-digit code" htmlFor="otpCode" error={errors.otpCode} hint={`We sent it to ${formatNgPhone(phone!)} by SMS.`}>
+          <Field label={t("checkout.code")} htmlFor="otpCode" error={errors.otpCode} hint={t("checkout.codeHint", { phone: formatNgPhone(phone!) })}>
             <Input
               id="otpCode"
               inputMode="numeric"
@@ -432,7 +428,7 @@ export function CheckoutForm(props: CheckoutProps) {
             onClick={() => void sendCode()}
             className="text-sm font-semibold text-brand-700 underline disabled:text-stone-400 disabled:no-underline"
           >
-            {resendIn > 0 ? `Send a new code in ${resendIn}s` : "Send a new code"}
+            {resendIn > 0 ? t("checkout.resendIn", { seconds: resendIn }) : t("checkout.resend")}
           </button>
         </Card>
       )}
@@ -440,12 +436,12 @@ export function CheckoutForm(props: CheckoutProps) {
       {formError && <Alert tone="error">{formError}</Alert>}
 
       <Button type="submit" block disabled={busy || !option || !method} className={cx("min-h-12 text-base")}>
-        {busy ? "Please wait…" : needsCode && !codeSent ? "Continue: confirm my phone" : `Place order · ${formatNaira(totalKobo)}`}
+        {busy ? t("checkout.wait") : needsCode && !codeSent ? t("checkout.confirmPhone") : t("checkout.place", { total: formatNaira(totalKobo) })}
       </Button>
       <p className="text-center text-xs text-stone-500">
-        We use your name and number only for this order. See the{" "}
+        {t("checkout.privacy")}{" "}
         <Link href="/privacy" className="underline">
-          privacy notice
+          {t("checkout.privacyLink")}
         </Link>
         .
       </p>

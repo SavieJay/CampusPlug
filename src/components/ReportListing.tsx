@@ -1,21 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { api } from "./api";
 import { Alert, Button, Field, Select } from "./ui";
 
-const REASONS = [
-  ["SCAM", "Looks like a scam"],
-  ["COUNTERFEIT", "Fake or counterfeit"],
-  ["DRUGS", "Drugs or alcohol sold illegally"],
-  ["WEAPONS", "Weapons"],
-  ["EXAM_MATERIALS", "Exam questions or answers"],
-  ["OFFENSIVE", "Offensive or adult content"],
-  ["OTHER", "Something else"],
-] as const;
+const REASONS = ["SCAM", "COUNTERFEIT", "DRUGS", "WEAPONS", "EXAM_MATERIALS", "OFFENSIVE", "OTHER"] as const;
 
 /** "Report this": a small form under a product or store; CampusPlug reviews every report (D63). */
-export function ReportListing({ store, code, label }: { store: string; code?: string; label: string }) {
+export function ReportListing({ store, code, label, locale = "en" }: { store: string; code?: string; label: string; locale?: Locale }) {
+  const t = translator(locale);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [details, setDetails] = useState("");
@@ -33,7 +27,7 @@ export function ReportListing({ store, code, label }: { store: string; code?: st
     setSent(true);
   }
 
-  if (sent) return <p className="text-center text-sm text-stone-600">Thanks. We&apos;ll look into it.</p>;
+  if (sent) return <p className="text-center text-sm text-stone-600">{t("report.thanks")}</p>;
   if (!open) {
     return (
       <p className="text-center">
@@ -46,17 +40,17 @@ export function ReportListing({ store, code, label }: { store: string; code?: st
   return (
     <form className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-stone-200" onSubmit={(e) => void submit(e)}>
       <h2 className="font-bold">{label}</h2>
-      <Field label="What's wrong?" htmlFor="report-reason">
+      <Field label={t("report.whatsWrong")} htmlFor="report-reason">
         <Select id="report-reason" value={reason} onChange={(e) => setReason(e.target.value)}>
-          <option value="">Choose one</option>
-          {REASONS.map(([v, l]) => (
+          <option value="">{t("report.chooseOne")}</option>
+          {REASONS.map((v) => (
             <option key={v} value={v}>
-              {l}
+              {t(`report.reason.${v}`)}
             </option>
           ))}
         </Select>
       </Field>
-      <Field label="More details (optional)" htmlFor="report-details">
+      <Field label={t("report.details")} htmlFor="report-details">
         <textarea
           id="report-details"
           rows={2}
@@ -69,10 +63,10 @@ export function ReportListing({ store, code, label }: { store: string; code?: st
       {error && <Alert tone="error">{error}</Alert>}
       <div className="flex gap-2">
         <Button type="button" variant="secondary" disabled={busy} onClick={() => setOpen(false)}>
-          Cancel
+          {t("report.cancel")}
         </Button>
         <Button type="submit" className="flex-1" disabled={busy || !reason}>
-          {busy ? "Sending…" : "Send report"}
+          {busy ? t("report.sending") : t("report.send")}
         </Button>
       </div>
     </form>

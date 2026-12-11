@@ -2,19 +2,15 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { api } from "../api";
 import { Alert, Button, Card, Field, Select } from "../ui";
 
-const REASONS = [
-  ["NOT_DELIVERED", "I didn't get it"],
-  ["WRONG_ITEM", "Wrong item"],
-  ["DAMAGED", "It arrived damaged"],
-  ["NOT_AS_DESCRIBED", "Not as described"],
-  ["OTHER", "Something else"],
-] as const;
+const REASONS = ["NOT_DELIVERED", "WRONG_ITEM", "DAMAGED", "NOT_AS_DESCRIBED", "OTHER"] as const;
 
 /** "Something's wrong": the buyer reports a problem with a delivered order, which holds the money (D59). */
-export function ReportProblem({ token, until }: { token: string; until: string }) {
+export function ReportProblem({ token, until, locale = "en" }: { token: string; until: string; locale?: Locale }) {
+  const t = translator(locale);
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -42,12 +38,10 @@ export function ReportProblem({ token, until }: { token: string; until: string }
   if (!open) {
     return (
       <Card className="space-y-2">
-        <h2 className="font-bold">Something wrong?</h2>
-        <p className="text-sm text-stone-700">
-          If you didn&apos;t get it, or it isn&apos;t right, tell us before {until}. We&apos;ll hold the seller&apos;s payment while we look into it.
-        </p>
+        <h2 className="font-bold">{t("dispute.somethingWrong")}</h2>
+        <p className="text-sm text-stone-700">{t("dispute.intro", { until })}</p>
         <Button type="button" variant="secondary" block onClick={() => setOpen(true)}>
-          Report a problem
+          {t("dispute.report")}
         </Button>
       </Card>
     );
@@ -55,18 +49,18 @@ export function ReportProblem({ token, until }: { token: string; until: string }
   return (
     <Card>
       <form className="space-y-3" onSubmit={(e) => void submit(e)}>
-        <h2 className="font-bold">Report a problem</h2>
-        <Field label="What went wrong?" htmlFor="dispute-reason" error={fields.reason}>
+        <h2 className="font-bold">{t("dispute.report")}</h2>
+        <Field label={t("dispute.whatWrong")} htmlFor="dispute-reason" error={fields.reason}>
           <Select id="dispute-reason" value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={fields.reason ? true : undefined}>
-            <option value="">Choose one</option>
-            {REASONS.map(([v, label]) => (
+            <option value="">{t("dispute.chooseOne")}</option>
+            {REASONS.map((v) => (
               <option key={v} value={v}>
-                {label}
+                {t(`dispute.reason.${v}`)}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Tell us what happened" htmlFor="dispute-details" error={fields.details} hint="The seller sees this too.">
+        <Field label={t("dispute.details")} htmlFor="dispute-details" error={fields.details} hint={t("dispute.detailsHint")}>
           <textarea
             id="dispute-details"
             rows={4}
@@ -80,10 +74,10 @@ export function ReportProblem({ token, until }: { token: string; until: string }
         {error && <Alert tone="error">{error}</Alert>}
         <div className="flex gap-2">
           <Button type="button" variant="secondary" disabled={busy} onClick={() => setOpen(false)}>
-            Cancel
+            {t("dispute.cancel")}
           </Button>
           <Button type="submit" className="flex-1" disabled={busy || !reason || details.trim().length < 10}>
-            {busy ? "Sending…" : "Send report"}
+            {busy ? t("dispute.sending") : t("dispute.send")}
           </Button>
         </div>
       </form>
@@ -92,7 +86,8 @@ export function ReportProblem({ token, until }: { token: string; until: string }
 }
 
 /** "It's sorted": the buyer takes their report back, which completes the order and pays the seller. */
-export function WithdrawProblem({ token }: { token: string }) {
+export function WithdrawProblem({ token, locale = "en" }: { token: string; locale?: Locale }) {
+  const t = translator(locale);
   const router = useRouter();
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -112,17 +107,17 @@ export function WithdrawProblem({ token }: { token: string }) {
       {error && <Alert tone="error">{error}</Alert>}
       {!sure ? (
         <Button type="button" variant="ghost" block onClick={() => setSure(true)}>
-          It&apos;s sorted, close my report
+          {t("dispute.withdraw")}
         </Button>
       ) : (
         <div className="space-y-2">
-          <p className="text-sm font-semibold">This completes the order and pays the seller. Sure?</p>
+          <p className="text-sm font-semibold">{t("dispute.withdrawSure")}</p>
           <div className="flex gap-2">
             <Button type="button" variant="secondary" disabled={busy} onClick={() => setSure(false)}>
-              No
+              {t("dispute.no")}
             </Button>
             <Button type="button" className="flex-1" disabled={busy} onClick={() => void withdraw()}>
-              {busy ? "Please wait…" : "Yes, close it"}
+              {busy ? t("dispute.wait") : t("dispute.yesClose")}
             </Button>
           </div>
         </div>

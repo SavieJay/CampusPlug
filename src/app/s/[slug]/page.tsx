@@ -36,7 +36,7 @@ export async function generateMetadata({ params }: PageProps<"/s/[slug]">): Prom
 /** Public storefront. Buyers see only selling prices; each product opens its own page. */
 export default async function StorefrontPage({ params }: PageProps<"/s/[slug]">) {
   const { slug } = await params;
-  const [store, { t }] = await Promise.all([publicStorefront(db, slug), getT()]);
+  const [store, { t, locale }] = await Promise.all([publicStorefront(db, slug), getT()]);
   if (!store) notFound();
 
   return (
@@ -96,7 +96,7 @@ export default async function StorefrontPage({ params }: PageProps<"/s/[slug]">)
         </ul>
       )}
 
-      <ReportListing store={store.slug} label={t("store.report")} />
+      <ReportListing store={store.slug} label={t("store.report")} locale={locale} />
     </div>
   );
 }

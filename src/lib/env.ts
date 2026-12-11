@@ -89,6 +89,10 @@ const schema = z
     if (env.NODE_ENV === "production" && env.KYC_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
       ctx.addIssue({ code: "custom", message: "KYC_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true (or use KYC_PROVIDER=manual)" });
     }
+    if (env.NODE_ENV === "production" && env.APP_URL.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(env.APP_URL)) {
+      // Secure cookies, HSTS and every link in an SMS depend on it.
+      ctx.addIssue({ code: "custom", message: "APP_URL must be https:// in production (http is only allowed for localhost)" });
+    }
     if (env.NODE_ENV === "production" && env.SMS_PROVIDER === "mock" && !env.ALLOW_MOCK_PROVIDERS) {
       ctx.addIssue({ code: "custom", message: "SMS_PROVIDER=mock in production needs ALLOW_MOCK_PROVIDERS=true" });
     }

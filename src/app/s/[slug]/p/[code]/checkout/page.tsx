@@ -5,6 +5,7 @@ import { Alert, Card, LinkButton } from "@/components/ui";
 import { formatNgPhone } from "@/lib/phone";
 import { getCurrentUser } from "@/server/auth/current";
 import { db } from "@/server/db";
+import { getT } from "@/server/i18n";
 import { checkoutContext } from "@/server/orders/checkout";
 
 export const metadata: Metadata = { title: "Checkout", robots: { index: false, follow: false } };
@@ -12,16 +13,16 @@ export const metadata: Metadata = { title: "Checkout", robots: { index: false, f
 /** Checkout for one product from a store. The option and quantity come from the product page's form. */
 export default async function CheckoutPage({ params, searchParams }: PageProps<"/s/[slug]/p/[code]/checkout">) {
   const [{ slug, code }, sp] = await Promise.all([params, searchParams]);
-  const [ctx, user] = await Promise.all([checkoutContext(db, slug, code), getCurrentUser()]);
+  const [ctx, user, { t, locale }] = await Promise.all([checkoutContext(db, slug, code), getCurrentUser(), getT()]);
   const back = `/s/${slug}/p/${code}`;
 
   if (!ctx || ctx.options.every((o) => o.maxQuantity === 0) || ctx.campuses.length === 0) {
     return (
       <Card className="space-y-3">
-        <h1 className="text-xl font-bold">You can&apos;t order this right now</h1>
-        <p className="text-stone-600">It may have sold out or been taken down. Have a look at what else the store has.</p>
+        <h1 className="text-xl font-bold">{t("checkout.unavailableTitle")}</h1>
+        <p className="text-stone-600">{t("checkout.unavailableBody")}</p>
         <LinkButton href={`/s/${slug}`} block>
-          See the store
+          {t("checkout.seeStore")}
         </LinkButton>
       </Card>
     );
@@ -29,9 +30,9 @@ export default async function CheckoutPage({ params, searchParams }: PageProps<"
   if (ctx.store.isPaused) {
     return (
       <div className="space-y-4">
-        <Alert tone="warning">{ctx.store.pauseMessage ?? `${ctx.store.name} is on a break. Check back soon.`}</Alert>
+        <Alert tone="warning">{ctx.store.pauseMessage ?? t("checkout.storePaused", { store: ctx.store.name })}</Alert>
         <LinkButton href={back} variant="secondary" block>
-          Back to the product
+          {t("checkout.backToProduct")}
         </LinkButton>
       </div>
     );
@@ -45,11 +46,11 @@ export default async function CheckoutPage({ params, searchParams }: PageProps<"
   return (
     <div className="space-y-4">
       <Link href={back} className="inline-block text-sm font-semibold text-brand-700">
-        ← Back to the product
+        ← {t("checkout.backToProduct")}
       </Link>
       <div>
-        <h1 className="text-2xl font-bold">Checkout</h1>
-        <p className="text-stone-600">From {ctx.store.name}</p>
+        <h1 className="text-2xl font-bold">{t("checkout.title")}</h1>
+        <p className="text-stone-600">{t("checkout.from", { store: ctx.store.name })}</p>
       </div>
       <CheckoutForm
         storeSlug={ctx.store.slug}
@@ -67,6 +68,7 @@ export default async function CheckoutPage({ params, searchParams }: PageProps<"
           phone: user ? formatNgPhone(user.phone) : "",
         }}
         signedInPhone={user?.phone ?? null}
+        locale={locale}
       />
     </div>
   );

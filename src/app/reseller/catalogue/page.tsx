@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { BADGE_LABEL } from "@/lib/badges";
 import Link from "next/link";
 import { ProductPhoto } from "@/components/ProductPhoto";
+import { OfflineNotice } from "@/components/reseller/OfflineNotice";
 import { ResellerTabs } from "@/components/reseller/ResellerTabs";
 import { Badge, Card, Input, PageTitle, Select } from "@/components/ui";
 import { formatNaira } from "@/lib/money";
@@ -39,6 +40,7 @@ export default async function CataloguePage({ searchParams }: PageProps<"/resell
   return (
     <div className="space-y-4">
       <ResellerTabs active="catalogue" />
+      <OfflineNotice savedAt={new Date().toISOString()} />
       <PageTitle
         title="Find products to sell"
         subtitle={`${result.total} ${result.total === 1 ? "product" : "products"}${campus ? ` delivered on ${campus.shortName}` : " on all campuses"}${query.q ? ` matching “${query.q}”` : ""}`}

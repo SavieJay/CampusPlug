@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OrderStatus } from "@/generated/prisma/enums";
 import { randomShortCode, randomToken } from "@/lib/crypto";
 import { formatNaira, type Kobo } from "@/lib/money";
 import { MAX_ORDER_QUANTITY, quoteOrder, type OrderQuote } from "@/lib/order-quote";
@@ -6,10 +7,11 @@ import { normalizeNgPhone, type NgPhone } from "@/lib/phone";
 import { optionBaseKobo, unitSellingPriceKobo, type MarginSetting } from "@/lib/pricing";
 import { verifyOtp } from "@/server/auth/otp";
 import type { DeliveryMethod } from "@/server/catalogue/delivery-rates";
-import type { Db, DbLike } from "@/server/db";
+import type { Db, DbLike, DbTx } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { userBalanceKobo } from "@/server/ledger/balances";
-import { checkPayOnDelivery } from "@/server/money/pay-on-delivery";
+import { checkPayOnDelivery, type PodConfig } from "@/server/money/pay-on-delivery";
+import { lockUserFunds } from "@/server/payouts/payouts";
 import { paymentReference } from "@/server/payments/flow";
 import type { GatewayName } from "@/server/providers/payments";
 
@@ -59,7 +61,7 @@ async function orderableItem(db: DbLike, slug: string, code: string) {
           supplierId: true,
           images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true } },
           variants: { where: { isActive: true }, orderBy: { position: "asc" }, select: { id: true, label: true, stock: true, priceOverrideKobo: true } },
-          supplier: { select: { id: true, isPaused: true, userId: true, user: { select: { status: true } } } },
+          supplier: { select: { id: true, isPaused: true, userId: true, kycStatus: true, user: { select: { status: true } } } },
         },
       },
     },
@@ -157,12 +159,59 @@ function fieldError(field: string, message: string, status = 422, code = "valida
   return new AppError(code, message, status, { fields: { [field]: message } });
 }
 
-const POD_REFUSAL: Record<string, string> = {
+const POD_REFUSAL: Record<PodRefusal, string> = {
   pod_disabled: "Pay on delivery isn't available right now. Pay by bank transfer instead.",
   product_not_allowed: "The seller doesn't take pay on delivery for this product. Pay by bank transfer instead.",
   amount_over_limit: "Pay on delivery is for orders up to {limit} until you've completed a few orders. Pay by bank transfer instead.",
+  buyer_open_orders: "You already have pay-on-delivery orders on the way. Pay by bank transfer, or wait for one to arrive.",
   supplier_debt_limit: "Pay on delivery isn't available from this seller right now. Pay by bank transfer instead.",
 };
+
+type PodRefusal = Extract<ReturnType<typeof checkPayOnDelivery>, { ok: false }>["reason"];
+const POD_OPEN = { notIn: ["COMPLETED", "CANCELLED", "REFUNDED"] as OrderStatus[] };
+
+/**
+ * Pay-on-delivery limits (D21, D71). Inside a transaction, call it after `lockPayOnDelivery` so parallel
+ * checkouts for the same supplier or buyer are checked one after another.
+ */
+async function assertPayOnDelivery(
+  db: DbLike,
+  a: {
+    phone: NgPhone;
+    product: { supplierId: string; allowPayOnDelivery: boolean; supplier: { userId: string; kycStatus: string } };
+    config: PodConfig;
+    quote: OrderQuote;
+  },
+) {
+  const { phone, product: p, config, quote } = a;
+  const [completed, openForBuyer, supplierBalance, openPod] = await Promise.all([
+    db.order.count({ where: { buyerPhone: phone, status: "COMPLETED" } }),
+    db.order.count({ where: { buyerPhone: phone, paymentMethod: "PAY_ON_DELIVERY", status: POD_OPEN } }),
+    userBalanceKobo(db, p.supplier.userId, "SUPPLIER_BALANCE"),
+    db.order.aggregate({
+      where: { supplierId: p.supplierId, paymentMethod: "PAY_ON_DELIVERY", status: POD_OPEN },
+      _sum: { itemsMarginKobo: true },
+    }),
+  ]);
+  const pod = checkPayOnDelivery({
+    config,
+    productsAllowPod: p.allowPayOnDelivery,
+    orderTotalKobo: quote.totalKobo,
+    itemsMarginKobo: quote.itemsMarginKobo,
+    buyerCompletedOrders: completed,
+    buyerOpenPodOrders: openForBuyer,
+    supplierVerified: p.supplier.kycStatus === "VERIFIED",
+    supplierBalanceKobo: supplierBalance,
+    supplierOpenPodMarginKobo: openPod._sum.itemsMarginKobo ?? 0,
+  });
+  if (!pod.ok) throw fieldError("paymentMethod", POD_REFUSAL[pod.reason].replace("{limit}", formatNaira(config.podMaxOrderKobo)));
+}
+
+/** Serialises pay-on-delivery checkouts per buyer phone, then per supplier (the same lock as their withdrawals). */
+async function lockPayOnDelivery(tx: DbTx, phone: NgPhone, supplierUserId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`pod-buyer:${phone}`}, 0))`;
+  await lockUserFunds(tx, supplierUserId);
+}
 
 export type PlaceOrderDeps = {
   db: Db;
@@ -238,24 +287,8 @@ export async function placeOrder(deps: PlaceOrderDeps, raw: PlaceOrderInput, ctx
   }
 
   if (input.paymentMethod === "PAY_ON_DELIVERY") {
-    const [completed, supplierBalance, openPod] = await Promise.all([
-      db.order.count({ where: { buyerPhone: phone, status: "COMPLETED" } }),
-      userBalanceKobo(db, p.supplier.userId, "SUPPLIER_BALANCE"),
-      db.order.aggregate({
-        where: { supplierId: p.supplierId, paymentMethod: "PAY_ON_DELIVERY", status: { notIn: ["COMPLETED", "CANCELLED", "REFUNDED"] } },
-        _sum: { itemsMarginKobo: true },
-      }),
-    ]);
-    const pod = checkPayOnDelivery({
-      config,
-      productsAllowPod: p.allowPayOnDelivery,
-      orderTotalKobo: quote.totalKobo,
-      itemsMarginKobo: quote.itemsMarginKobo,
-      buyerCompletedOrders: completed,
-      supplierBalanceKobo: supplierBalance,
-      supplierOpenPodMarginKobo: openPod._sum.itemsMarginKobo ?? 0,
-    });
-    if (!pod.ok) throw fieldError("paymentMethod", POD_REFUSAL[pod.reason]!.replace("{limit}", formatNaira(config.podMaxOrderKobo)));
+    // Checked here for a quick answer, and again inside the order transaction under locks.
+    await assertPayOnDelivery(db, { phone, product: p, config, quote });
   } else {
     const unpaid = await db.order.count({ where: { buyerPhone: phone, status: "PENDING_PAYMENT" } });
     if (unpaid >= MAX_OPEN_UNPAID_ORDERS) {
@@ -293,6 +326,7 @@ export async function placeOrder(deps: PlaceOrderDeps, raw: PlaceOrderInput, ctx
     gatewayName: deps.gatewayName,
     paymentMinutes: config.paymentTimeoutMinutes,
     platformFeeBps: config.platformFeeBps,
+    podConfig: config,
   });
 }
 
@@ -311,6 +345,7 @@ async function createOrder(
     gatewayName: GatewayName;
     paymentMinutes: number;
     platformFeeBps: number;
+    podConfig: PodConfig;
   },
 ): Promise<PlacedOrder> {
   const { input, item, quote, now } = a;
@@ -318,6 +353,10 @@ async function createOrder(
   const expiresAt = new Date(now.getTime() + a.paymentMinutes * 60_000);
 
   return db.$transaction(async (tx) => {
+    if (pod) {
+      await lockPayOnDelivery(tx, a.phone, item.product.supplier.userId);
+      await assertPayOnDelivery(tx, { phone: a.phone, product: item.product, config: a.podConfig, quote });
+    }
     const { count } = await tx.productVariant.updateMany({
       where: { id: a.variant.id, isActive: true, stock: { gte: quote.quantity } },
       data: { stock: { decrement: quote.quantity } },

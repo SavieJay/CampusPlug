@@ -19,6 +19,8 @@ export function orderKit(db: Db, gateway: MockPaymentGateway, secret: string) {
     const reseller = await createReseller(db);
     const { supplier, user: supplierUser, campus } = await createSupplier(db);
     await db.user.update({ where: { id: supplierUser.id }, data: { roles: ["SUPPLIER"] } });
+    // Only verified suppliers may owe resellers for pay-on-delivery orders (D71).
+    if (opts.pod) await db.supplierProfile.update({ where: { id: supplier.id }, data: { kycStatus: "VERIFIED" } });
     const product = await createProduct(db, supplier, {
       title: `Plantain chips ${uniqueSuffix()}`,
       basePriceKobo: 250_000,

@@ -91,7 +91,7 @@ test.describe("Milestone 3: reseller side", () => {
     // My store: the product with its price and take-home, and a WhatsApp link for it.
     await page.goto("/reseller");
     await expect(page.getByText("Sells at ₦2,800 · you keep ₦270")).toBeVisible();
-    const rowShare = await page.getByRole("link", { name: "Share Plantain chips (pack of 10) on WhatsApp" }).getAttribute("href");
+    const rowShare = await page.getByRole("link", { name: /^Share on WhatsApp\s*: Plantain chips \(pack of 10\)$/ }).getAttribute("href");
     expect(decodeURIComponent(rowShare!)).toContain(`/s/${slug}/p/${code}`);
     await expectNoHorizontalScroll(page);
 

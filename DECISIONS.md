@@ -557,3 +557,105 @@ back to the balance. Reversed by the bank after being paid: back to the balance 
 - Route handlers rethrow Next.js's own control-flow errors (`unstable_rethrow`) before mapping errors to JSON, so a GET
   handler that reads the session is rendered per request instead of being caught as a 500 at build time.
 - Re-seeding tops demo stock back up (never lowers it), so the demo and the e2e suite can be run again.
+
+## Milestone 7: Polish
+
+### D67. The reseller catalogue works offline (pages already visited)
+- The service worker keeps the reseller catalogue pages a reseller has opened (`/reseller/catalogue`, its filtered
+  views and product pages), network first, in their own cache of up to 40 pages. Offline, they open from the cache
+  with a notice: when the page was saved, that prices and stock may have changed, and that adding products needs a
+  connection. Anything not visited (another search, orders, payouts) shows the offline page.
+- Only catalogue pages are kept, never orders, payouts, account pages or anything with buyer data. They hold supplier
+  products and the reseller's own margins, nothing about other people. Redirected responses (signed out, wrong role)
+  aren't cached. Signing out deletes this cache with the public page cache, so a shared phone doesn't keep them.
+- Not a full offline sync (D1 rules out a client database): the useful offline case is a reseller on poor data
+  checking prices and opening share links before they post.
+
+### D68. Security headers, CSP and production configuration
+- Every response gets a Content-Security-Policy: `default-src 'self'`, scripts and styles from the app only
+  (`'unsafe-inline'` kept), images from the app, `data:`, `blob:` and the photo bucket's origin, no plugins, no
+  framing (`frame-ancestors 'none'`), forms and `<base>` limited to the app. It is built at build time from `APP_URL`
+  and `S3_PUBLIC_BASE_URL`. Nonces were left out on purpose: Next.js makes every page dynamic when it has to add a
+  nonce, which would cost the static shell and the scores below; inline scripts are Next.js's own bootstrap, and no
+  user content is rendered as HTML (no `dangerouslySetInnerHTML` anywhere).
+- Also `Strict-Transport-Security` (2 years, subdomains) when `APP_URL` is https, `Cross-Origin-Opener-Policy:
+  same-origin`, and the headers from M1 (`nosniff`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`).
+- In production `APP_URL` must be `https://` (http only for localhost); it builds SMS links and the origin check.
+- A test reads every API route and fails if one has no auth guard and isn't on a short list of public routes (each
+  with its reason), if a mutating handler lacks the same-origin check (webhooks and cron excepted, they're signed),
+  or if a body is read without the size-limited readers.
+- `npm audit` reported 3 high findings, all one ReDoS in `effect`, which Prisma's config loader pulls in (the CLI
+  only, never at runtime and never on user input). `package.json` overrides it to the fixed 3.22.6 until Prisma
+  updates; `npm audit` is clean.
+- Deployment steps, the production variables and a go-live checklist are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+### D69. What's in Pidgin
+- The buyer journey is in Pidgin when the buyer picks it (switch in the header, or the cookie): home, storefront,
+  product, checkout, payment, tracking, reporting a problem, refunds, ratings, the offline and not-found pages, and
+  order statuses. Buyers arrive from WhatsApp and are the widest audience.
+- Dashboards (supplier, reseller, runner, admin), legal pages (the privacy notice must be read as written) and SMS
+  messages stay in English for now. SMS especially: one language per message keeps them to one SMS page, and the
+  codes and amounts in them read the same either way.
+- The Pidgin was written for clarity, not slang, and should be read by a native speaker before launch. Money,
+  codes and names are never translated. A test checks every Pidgin key exists in English and keeps the same
+  `{placeholders}`.
+
+### D70. Lighthouse, accessibility and D33 revisited
+- `npm run lighthouse` runs Lighthouse (mobile, simulated 4G throttling) three times per page against a production
+  build and keeps the median; the reports and a summary are in [`docs/lighthouse/`](docs/lighthouse/README.md).
+  On 11 Dec 2026: performance 97 to 100 on every page (home, store, product, checkout, tracking, sign-in, reseller
+  catalogue, supplier dashboard), accessibility and best practices 100 everywhere, SEO 100 (91 on store and product,
+  63 on the two `noindex` pages). CLS is 0 everywhere.
+- Two scores sit under 90 on purpose: checkout and tracking pages are `noindex` (SEO), and store and product pages
+  stream their `<meta name="description">` into the body for ordinary browsers (Next.js metadata streaming), which
+  Lighthouse's current user agent reads as missing; WhatsApp, Facebook and search crawlers are served it in the
+  `<head>` (Next.js sends them the blocking version), and their link previews are what matter here.
+- Fixed from the first run: text contrast (logo accent, WhatsApp green, hint text on tinted panels; `stone-500` is
+  now `#736b65`), and the footer jumping down while a page streams in (CLS).
+- An axe-core check (WCAG 2.1 A and AA) runs in the e2e suite on every page, signed out and as each role, and in
+  Pidgin on the tracking page.
+- D33: buyer pages still read the database on every request. They score in the high 90s for performance on
+  throttled mobile, because the shell is static and the data streams behind a skeleton, so `"use cache"` with tags
+  isn't worth its invalidation risk yet. Revisit when traffic, not Lighthouse, says so.
+- Re-seeding no longer undoes admin edits: campus names, hostels, pickup points and boost plans are only created when
+  missing (M6's admin can rename or switch them off).
+
+### D71. Security review: what was found and fixed
+An independent read-only review (money movement, access control, auth, data exposure, inputs) found the escrow,
+ledger, payout and refund mechanics sound. Fixed from its findings, each with a test:
+- **Pay on delivery could be turned into cash.** Completing a pay-on-delivery order credits the reseller's profit at
+  once and takes it from the supplier's balance, which may go negative (D21). With free accounts on three SIMs, an
+  attacker could run a supplier into debt and withdraw as the reseller; the debt limit was read outside the order
+  transaction, so parallel checkouts all passed it. Now:
+  - the limit is checked again inside the order transaction under the supplier's funds lock (the same lock as their
+    withdrawals) and a per-buyer lock, so parallel checkouts are checked one after another (tested: 6 at once, 2 fit);
+  - only a supplier with **verified identity** may owe at all (up to the admin's limit, ₦20,000 by default). An
+    unverified supplier can offer pay on delivery only against earnings they already have. One BVN/NIN verifies one
+    account (D65), so the most one identity can leave owing is that limit;
+  - a phone number can have at most **3 pay-on-delivery orders open**;
+  - the buyer can't tap "I got my order" on a pay-on-delivery order before the supplier marks it delivered (the code
+    at handover still completes it at once).
+- **Open redirect after sign-in:** `next=/%09/evil.example` passed the check, and browsers drop the tab. Redirect
+  targets are now parsed the way a browser does, must stay on the site, and may not contain control characters.
+- **Text people typed inside our SMS.** Store and business names, product titles and option labels go into texts
+  that buyers trust; a store renamed "Ada. NEW ACCT Opay 8012345678" would have put a second account next to the real
+  one. Texts now drop runs of 7+ digits and links from that text; the courier note isn't texted (it stays on the
+  tracking page); the payment text says "Pay only into this CampusPlug account". Store and business names with a phone
+  or account number or a link are refused.
+- **Codes per phone are capped per purpose** (5 an hour each), so requesting sign-in codes for someone's number
+  can't also block their checkout, bank-account or refund codes.
+- An account with pay-on-delivery orders waiting for the supplier (`PLACED`) can't be deleted; the tracking page
+  receives only the last 4 digits of a refund account, never the number or name.
+
+Left as they are, with reasons:
+- Payout bank accounts aren't matched against the name a supplier verified with. **Open question for the owner**:
+  matching would stop a supplier verified with someone else's BVN paying out to a third party's account, but would
+  refuse business accounts ("Ada Ventures"), which some suppliers use. Recommended: require a match, with an admin
+  override for business accounts.
+- A price can change between opening checkout and placing the order; the server always prices the order, and the
+  buyer sees the new total on the tracking page before paying. Sending the expected total would let the checkout
+  ask again; it's a small change if it's ever reported.
+- `X-Real-IP` is read when there's no `X-Forwarded-For`: with `TRUSTED_PROXY_HOPS` set, the proxy in front sets
+  these headers, and without a proxy (`0`) the per-IP limit is off and the per-phone limits apply.
+- OPay: whether the status query's `amount.total` is the amount received or requested must be confirmed in the
+  sandbox (D47); if it's the requested amount, underpayments would be read as exact. On the go-live list.

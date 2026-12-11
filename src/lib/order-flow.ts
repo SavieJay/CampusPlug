@@ -59,7 +59,7 @@ function undone(ctx: Ctx): FlowStatus {
   return ctx.paymentMethod === "PAY_ON_DELIVERY" ? "CANCELLED" : "REFUNDED";
 }
 
-const RULES: Record<OrderAction, { from: FlowStatus[]; actors: FlowActor[]; to: (ctx: Ctx) => FlowStatus }> = {
+const RULES: Record<OrderAction, { from: FlowStatus[] | ((ctx: Ctx) => FlowStatus[]); actors: FlowActor[]; to: (ctx: Ctx) => FlowStatus }> = {
   accept: { from: WAITING_FOR_SUPPLIER, actors: ["supplier"], to: () => "SUPPLIER_ACCEPTED" },
   decline: { from: WAITING_FOR_SUPPLIER, actors: ["supplier"], to: undone },
   accept_timeout: { from: WAITING_FOR_SUPPLIER, actors: ["system"], to: undone },
@@ -75,7 +75,14 @@ const RULES: Record<OrderAction, { from: FlowStatus[]; actors: FlowActor[]; to: 
   // The buyer's code at handover is their confirmation: the order completes straight away (D16).
   deliver_with_code: { from: ON_THE_WAY, actors: ["supplier", "runner"], to: () => "COMPLETED" },
   mark_delivered: { from: ON_THE_WAY, actors: ["supplier"], to: () => "DELIVERED" },
-  buyer_confirm: { from: [...ON_THE_WAY, "DELIVERED"], actors: ["buyer"], to: () => "COMPLETED" },
+  // A buyer who paid can confirm as soon as it's on its way. With pay on delivery, completing moves the reseller's
+  // profit out of the supplier's balance, so the buyer can't do that before the supplier says it was handed over
+  // (the code at handover still completes it at once).
+  buyer_confirm: {
+    from: (ctx) => (ctx.paymentMethod === "PAY_ON_DELIVERY" ? ["DELIVERED"] : [...ON_THE_WAY, "DELIVERED"]),
+    actors: ["buyer"],
+    to: () => "COMPLETED",
+  },
   auto_complete: { from: ["DELIVERED"], actors: ["system"], to: () => "COMPLETED" },
   // Disputes (D59): only after "delivered" without a code; the time limit is checked by the server.
   open_dispute: { from: ["DELIVERED"], actors: ["buyer"], to: () => "DISPUTED" },
@@ -89,7 +96,8 @@ const RULES: Record<OrderAction, { from: FlowStatus[]; actors: FlowActor[]; to: 
 /** The status an action leads to, or null when that actor can't do it from this status. */
 export function nextStatus(status: FlowStatus, action: OrderAction, actor: FlowActor, ctx: Ctx): FlowStatus | null {
   const rule = RULES[action];
-  if (!rule.actors.includes(actor) || !rule.from.includes(status)) return null;
+  const from = typeof rule.from === "function" ? rule.from(ctx) : rule.from;
+  if (!rule.actors.includes(actor) || !from.includes(status)) return null;
   return rule.to(ctx);
 }
 

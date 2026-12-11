@@ -1,4 +1,5 @@
 import { formatNaira } from "@/lib/money";
+import { smsSafe } from "@/lib/sms-text";
 import type { NgPhone } from "@/lib/phone";
 import type { DbLike } from "@/server/db";
 import type { SmsProvider } from "@/server/providers/sms";
@@ -57,7 +58,7 @@ async function orderForText(db: DbLike, orderId: string) {
 }
 
 function itemsText(items: { titleSnapshot: string; variantLabel: string; quantity: number }[]) {
-  return items.map((i) => `${i.quantity} × ${i.titleSnapshot}${i.variantLabel !== "Default" ? ` (${i.variantLabel})` : ""}`).join(", ");
+  return items.map((i) => `${i.quantity} × ${smsSafe(i.titleSnapshot)}${i.variantLabel !== "Default" ? ` (${smsSafe(i.variantLabel, 20)})` : ""}`).join(", ");
 }
 
 function lagosTime(d: Date) {
@@ -70,16 +71,16 @@ export async function notifyOrderPlaced(deps: NotifyDeps, orderId: string) {
   const link = trackingUrl(deps.appUrl, o.trackingToken);
   if (o.paymentMethod === "PAY_ON_DELIVERY") {
     await send(deps, { phone: o.buyerPhone, userId: o.buyerUserId }, "order.placed.buyer",
-      `CampusPlug: order ${o.code} from ${o.storefront.name} is placed. Pay ${formatNaira(o.totalKobo)} in cash when you get it. Track it: ${link}`, link);
+      `CampusPlug: order ${o.code} from ${smsSafe(o.storefront.name)} is placed. Pay ${formatNaira(o.totalKobo)} in cash when you get it. Track it: ${link}`, link);
     await notifySellers(deps, o);
     return;
   }
   const pay = o.payment;
   const how = pay?.transferAccountNumber
-    ? ` Transfer exactly ${formatNaira(o.totalKobo)} to ${pay.transferBankName} ${pay.transferAccountNumber}${pay.expiresAt ? ` by ${lagosTime(pay.expiresAt)}` : ""}.`
+    ? ` Pay only into this CampusPlug account: transfer exactly ${formatNaira(o.totalKobo)} to ${pay.transferBankName} ${pay.transferAccountNumber}${pay.expiresAt ? ` by ${lagosTime(pay.expiresAt)}` : ""}.`
     : "";
   await send(deps, { phone: o.buyerPhone, userId: o.buyerUserId }, "order.placed.buyer",
-    `CampusPlug: order ${o.code} from ${o.storefront.name}.${how} Track it: ${link}`, link);
+    `CampusPlug: order ${o.code} from ${smsSafe(o.storefront.name)}.${how} Track it: ${link}`, link);
 }
 
 async function notifySellers(deps: NotifyDeps, o: Awaited<ReturnType<typeof orderForText>>) {
@@ -138,7 +139,8 @@ export async function notifyTransition(deps: NotifyDeps, t: Transition) {
         t.to === "READY_FOR_PICKUP"
           ? `is ready for you at ${o.pickupPoint?.name ?? "the pickup point"}`
           : o.deliveryMethod === "SUPPLIER_ARRANGED"
-            ? `has been sent${o.trackingNote ? ` (${o.trackingNote})` : ""}`
+            ? // The courier note stays on the tracking page: free text with numbers in it doesn't go into our SMS.
+              `has been sent${o.trackingNote ? " (courier details on your tracking page)" : ""}`
             : "is on its way to you";
       await send(deps, buyer, "order.dispatched.buyer", `CampusPlug: order ${o.code} ${where}. Have your delivery code ready. Details: ${link}`, link);
       return;
@@ -157,7 +159,7 @@ export async function notifyTransition(deps: NotifyDeps, t: Transition) {
       await send(deps, reseller, "order.completed.reseller",
         `CampusPlug: order ${o.code} is complete. You earned ${formatNaira(o.resellerEarningsKobo)}; it's in your balance.`, `${deps.appUrl}/payouts`);
       if (t.action === "auto_complete") {
-        await send(deps, buyer, "order.completed.buyer", `CampusPlug: order ${o.code} is complete. Thanks for buying from ${o.storefront.name}!`, link);
+        await send(deps, buyer, "order.completed.buyer", `CampusPlug: order ${o.code} is complete. Thanks for buying from ${smsSafe(o.storefront.name)}!`, link);
       }
       return;
     }
@@ -185,7 +187,7 @@ export async function notifyRunnerAssigned(deps: NotifyDeps, orderId: string) {
   });
   if (!o.runner) return;
   await send(deps, { phone: o.runner.user.phone, userId: o.runner.user.id }, "order.runner.assigned",
-    `CampusPlug: ${o.supplier.businessName} asked you to deliver order ${o.code} on ${o.campus.shortName}. Open CampusPlug for the details.`, `${deps.appUrl}/runner`);
+    `CampusPlug: ${smsSafe(o.supplier.businessName)} asked you to deliver order ${o.code} on ${o.campus.shortName}. Open CampusPlug for the details.`, `${deps.appUrl}/runner`);
 }
 
 /** A payout reached the bank, or failed and went back to the balance. */

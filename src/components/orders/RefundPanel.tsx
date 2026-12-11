@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { formatNaira, type Kobo } from "@/lib/money";
 import { api } from "../api";
 import { BankAccountForm } from "../payouts/BankAccountForm";
@@ -16,7 +17,8 @@ const day = new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "short", t
  * Money owed back to the buyer on this order, and where each refund stands. For an owed refund the buyer
  * gives their account: name enquiry, then a code to the phone that ordered (D60).
  */
-export function RefundPanel({ token, refunds, phoneHint }: { token: string; refunds: Refund[]; phoneHint: string }) {
+export function RefundPanel({ token, refunds, phoneHint, locale = "en" }: { token: string; refunds: Refund[]; phoneHint: string; locale?: Locale }) {
+  const t = translator(locale);
   const router = useRouter();
   const [banks, setBanks] = useState<Bank[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -37,16 +39,17 @@ export function RefundPanel({ token, refunds, phoneHint }: { token: string; refu
 
   return (
     <Card className="space-y-3" data-testid="refund-panel">
-      <h2 className="font-bold">Your refund</h2>
+      <h2 className="font-bold">{t("refund.title")}</h2>
       <ul className="space-y-1">
         {refunds.map((r) => (
           <li key={r.id} className="flex justify-between gap-3 text-[15px]">
             <span>
               {r.status === "SENT"
-                ? `Sent to ${r.bankName} ••••${r.accountNumber?.slice(-4)}${r.sentAt ? ` on ${day.format(new Date(r.sentAt))}` : ""}`
+                ? t("refund.sentTo", { bank: r.bankName ?? "", last4: r.accountNumber?.slice(-4) ?? "" }) +
+                  (r.sentAt ? t("refund.sentOn", { date: day.format(new Date(r.sentAt)) }) : "")
                 : r.status === "SENDING"
-                  ? `On its way to ${r.bankName} ••••${r.accountNumber?.slice(-4)}`
-                  : "Waiting for your bank details"}
+                  ? t("refund.onItsWay", { bank: r.bankName ?? "", last4: r.accountNumber?.slice(-4) ?? "" })
+                  : t("refund.waiting")}
             </span>
             <span className="shrink-0 font-semibold tabular-nums">{formatNaira(r.amountKobo)}</span>
           </li>
@@ -54,11 +57,11 @@ export function RefundPanel({ token, refunds, phoneHint }: { token: string; refu
       </ul>
       {owedKobo > 0 && (
         <>
-          {lastFailure && <Alert tone="warning">We couldn&apos;t send it last time ({lastFailure}). Check the details and try again.</Alert>}
+          {lastFailure && <Alert tone="warning">{t("refund.lastFailure", { reason: lastFailure })}</Alert>}
           {error && <Alert tone="error">{error}</Alert>}
           {!open ? (
             <Button type="button" block onClick={() => void start()}>
-              Get my {formatNaira(owedKobo)} back
+              {t("refund.getBack", { amount: formatNaira(owedKobo) })}
             </Button>
           ) : (
             <BankAccountForm
@@ -70,8 +73,9 @@ export function RefundPanel({ token, refunds, phoneHint }: { token: string; refu
                 router.refresh();
               }}
               endpoints={{ resolve: `/api/orders/${token}/refund/resolve`, code: `/api/orders/${token}/refund/code`, save: `/api/orders/${token}/refund` }}
-              why="To make sure the money goes to you"
-              saveLabel={`Send my ${formatNaira(owedKobo)}`}
+              why={t("refund.why")}
+              saveLabel={t("refund.send", { amount: formatNaira(owedKobo) })}
+              locale={locale}
             />
           )}
         </>

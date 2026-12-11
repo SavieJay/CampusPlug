@@ -29,16 +29,18 @@ function clock() {
 type Shop = Awaited<ReturnType<typeof shop>>;
 
 /** A reseller selling one supplier product (₦2,500 base + ₦300 profit) with a free pickup point on UNILAG. */
-async function shop(opts: { stock?: number; pod?: boolean; basePriceKobo?: number } = {}) {
+async function shop(opts: { stock?: number; pod?: boolean; basePriceKobo?: number; margin?: string; verified?: boolean } = {}) {
   const reseller = await createReseller(db);
   const { supplier, user: supplierUser, campus } = await createSupplier(db);
+  // Only verified suppliers may owe resellers for pay-on-delivery orders (D71).
+  if (opts.pod && opts.verified !== false) await db.supplierProfile.update({ where: { id: supplier.id }, data: { kycStatus: "VERIFIED" } });
   const product = await createProduct(db, supplier, {
     title: `Chips ${uniqueSuffix()}`,
     basePriceKobo: opts.basePriceKobo ?? 250_000,
     allowPayOnDelivery: opts.pod ?? false,
     variants: [["Default", opts.stock ?? 10]],
   });
-  const item = await addStoreItem(db, reseller.store.id, { productId: product.id, marginType: "FIXED", margin: "300" });
+  const item = await addStoreItem(db, reseller.store.id, { productId: product.id, marginType: "FIXED", margin: opts.margin ?? "300" });
   const pickup = await db.pickupPoint.findFirstOrThrow({ where: { campusId: campus.id, isActive: true } });
   return { ...reseller, supplier, supplierUser, campus, product, variant: product.variants[0]!, code: item.code, pickup };
 }
@@ -209,6 +211,39 @@ describe("pay on delivery", () => {
     const big = await shop({ pod: true, basePriceKobo: 1_200_000 }); // ₦12,300 > ₦10,000
     await expect(placeOrder(d.order, input(big, phone, { paymentMethod: "PAY_ON_DELIVERY" }), { signedInPhone: phone })).rejects.toMatchObject({
       details: { fields: { paymentMethod: expect.stringMatching(/up to ₦10,000/) } },
+    });
+  });
+
+  it("an unverified supplier can't go into debt: their earnings must cover the reseller's profit (D71)", async () => {
+    const s = await shop({ pod: true, verified: false });
+    const phone = randomPhone();
+    await expect(placeOrder(setup().order, input(s, phone, { paymentMethod: "PAY_ON_DELIVERY" }), { signedInPhone: phone })).rejects.toMatchObject({
+      details: { fields: { paymentMethod: expect.stringMatching(/isn't available from this seller/) } },
+    });
+  });
+
+  it("parallel checkouts can't take a supplier past the debt limit together (D71)", async () => {
+    // ₦50 item with ₦9,900 profit: ₦9,950, just under the ₦10,000 limit. Two fit under the ₦20,000 debt limit.
+    const s = await shop({ pod: true, basePriceKobo: 5_000, margin: "9900", stock: 20 });
+    const d = setup();
+    const phones = Array.from({ length: 6 }, () => randomPhone());
+    const results = await Promise.allSettled(
+      phones.map((phone) => placeOrder(d.order, input(s, phone, { paymentMethod: "PAY_ON_DELIVERY" }), { signedInPhone: phone })),
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+    for (const r of results.filter((r) => r.status === "rejected")) {
+      expect((r as PromiseRejectedResult).reason).toMatchObject({ details: { fields: { paymentMethod: expect.stringMatching(/isn't available from this seller/) } } });
+    }
+    expect(await stockOf(s.variant.id)).toBe(18);
+  });
+
+  it("a buyer can have at most 3 pay-on-delivery orders open", async () => {
+    const s = await shop({ pod: true });
+    const d = setup();
+    const phone = randomPhone();
+    for (let i = 0; i < 3; i++) await placeOrder(d.order, input(s, phone, { paymentMethod: "PAY_ON_DELIVERY" }), { signedInPhone: phone });
+    await expect(placeOrder(d.order, input(s, phone, { paymentMethod: "PAY_ON_DELIVERY" }), { signedInPhone: phone })).rejects.toMatchObject({
+      details: { fields: { paymentMethod: expect.stringMatching(/already have pay-on-delivery orders/) } },
     });
   });
 });

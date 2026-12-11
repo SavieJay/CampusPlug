@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasContactDetails } from "@/lib/sms-text";
 import { Prisma } from "@/generated/prisma/client";
 import { randomShortCode } from "@/lib/crypto";
 import { parseMarginInput, quoteMargin, type MarginType } from "@/lib/margin";
@@ -189,7 +190,12 @@ export async function moveStoreItem(db: Db, storefrontId: string, itemId: string
 
 export const storeSettingsSchema = z
   .object({
-    name: z.string().trim().min(2, "Give your store a name").max(60, "Keep the name under 60 characters"),
+    name: z
+      .string()
+      .trim()
+      .min(2, "Give your store a name")
+      .max(60, "Keep the name under 60 characters")
+      .refine((v) => !hasContactDetails(v), "Leave phone numbers, account numbers and links out of the name"),
     tagline: z
       .string()
       .trim()

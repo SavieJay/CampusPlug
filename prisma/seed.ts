@@ -1,5 +1,6 @@
 /**
- * Idempotent seed. Safe to run repeatedly: everything is upserted by a natural key.
+ * Idempotent seed. Safe to run on every release: it only adds what's missing, and never undoes what admins changed
+ * in the app (campus names, hostels and pickup points, boost plans, settings: D66).
  *   npm run db:seed
  * Reference data (campuses, hostels, pickup points, zones, categories, platform config) is always
  * seeded. Demo users and products are seeded outside production, or when SEED_DEMO_DATA=true.
@@ -13,9 +14,9 @@ import { BOOST_PLANS, CAMPUSES, CATEGORIES, DEMO_BOOSTS, DEMO_PRODUCTS, DEMO_STO
 export async function seedReference(db: Db) {
   await db.platformConfig.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
 
-  for (const [i, plan] of BOOST_PLANS.entries()) {
-    const existing = await db.boostPlan.findFirst({ where: { name: plan.name }, select: { id: true } });
-    if (!existing) await db.boostPlan.create({ data: { ...plan, sortOrder: i } });
+  // Starter plans only for a fresh database: after that, plans are the admins' (renamed ones aren't re-added).
+  if ((await db.boostPlan.count()) === 0) {
+    for (const [i, plan] of BOOST_PLANS.entries()) await db.boostPlan.create({ data: { ...plan, sortOrder: i } });
   }
 
   for (const [i, c] of CATEGORIES.entries()) {
@@ -29,7 +30,7 @@ export async function seedReference(db: Db) {
   for (const c of CAMPUSES) {
     const campus = await db.campus.upsert({
       where: { slug: c.slug },
-      update: { name: c.name, shortName: c.shortName, city: c.city, state: c.state },
+      update: {},
       create: { slug: c.slug, name: c.name, shortName: c.shortName, city: c.city, state: c.state },
     });
     const zones = [];
@@ -42,14 +43,17 @@ export async function seedReference(db: Db) {
         }),
       );
     }
-    for (const [i, name] of c.hostels.entries()) {
+    // Sample places only for a campus that has none yet: admins correct the lists in the app (D11), and a renamed or
+    // switched-off place must not come back.
+    const [hostels, pickupPoints] = await Promise.all([db.hostel.count({ where: { campusId: campus.id } }), db.pickupPoint.count({ where: { campusId: campus.id } })]);
+    for (const [i, name] of (hostels === 0 ? c.hostels : []).entries()) {
       await db.hostel.upsert({
         where: { campusId_name: { campusId: campus.id, name } },
         update: {},
         create: { campusId: campus.id, name, zoneId: zones[i % zones.length].id },
       });
     }
-    for (const p of c.pickupPoints) {
+    for (const p of pickupPoints === 0 ? c.pickupPoints : []) {
       await db.pickupPoint.upsert({
         where: { campusId_name: { campusId: campus.id, name: p.name } },
         update: {},

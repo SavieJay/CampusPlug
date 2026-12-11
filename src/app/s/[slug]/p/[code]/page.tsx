@@ -7,7 +7,6 @@ import { Alert, Badge, Card, LinkButton } from "@/components/ui";
 import { env } from "@/lib/env";
 import { formatNaira } from "@/lib/money";
 import { priceLabel, productShareMessage } from "@/lib/share";
-import { DELIVERY_METHOD_LABEL } from "@/server/catalogue/delivery-rates";
 import { db } from "@/server/db";
 import { getT } from "@/server/i18n";
 import { publicProduct } from "@/server/storefront/public";
@@ -43,7 +42,7 @@ export async function generateMetadata({ params }: PageProps<"/s/[slug]/p/[code]
  */
 export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[code]">) {
   const { slug, code } = await params;
-  const [p, { t }] = await Promise.all([publicProduct(db, slug, code), getT()]);
+  const [p, { t, locale }] = await Promise.all([publicProduct(db, slug, code), getT()]);
   if (!p) notFound();
 
   const storeLink = (
@@ -80,7 +79,7 @@ export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[co
 
       {p.images.length > 0 && (
         <div className="-mx-4 sm:mx-0">
-          <ul className="flex snap-x snap-mandatory overflow-x-auto sm:rounded-2xl" aria-label="Photos">
+          <ul className="flex snap-x snap-mandatory overflow-x-auto sm:rounded-2xl" aria-label={t("product.photos")}>
             {p.images.map((img, i) => (
               <li key={img.url} className="w-full shrink-0 snap-center">
                 {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized WebP (≤1080px, ≤200 KB) */}
@@ -181,7 +180,7 @@ export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[co
             {shownDelivery.map((d) => (
               <li key={`${d.campus}-${d.method}`} className="flex justify-between gap-3">
                 <span>
-                  {DELIVERY_METHOD_LABEL[d.method]}
+                  {t(`delivery.${d.method}`)}
                   {!d.onStoreCampus && ` · ${d.campus}`}
                   {d.note && <span className="block text-sm text-stone-500">{d.note}</span>}
                 </span>
@@ -200,10 +199,11 @@ export default async function ProductPage({ params }: PageProps<"/s/[slug]/p/[co
           url={url}
           message={productShareMessage({ title: p.title, priceKobo: p.priceKobo, priceVaries: p.priceVaries, campus: p.deliveryCampus, url })}
           label="WhatsApp"
+          locale={locale}
         />
       </section>
 
-      <ReportListing store={p.store.slug} code={p.code} label={t("product.report")} />
+      <ReportListing store={p.store.slug} code={p.code} label={t("product.report")} locale={locale} />
     </article>
   );
 }

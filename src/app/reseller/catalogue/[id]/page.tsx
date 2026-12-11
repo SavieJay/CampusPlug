@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MarginCalculator } from "@/components/reseller/MarginCalculator";
+import { OfflineNotice } from "@/components/reseller/OfflineNotice";
 import { ResellerTabs } from "@/components/reseller/ResellerTabs";
 import { ShareButtons } from "@/components/ShareButtons";
 import { Alert, Badge, Card } from "@/components/ui";
@@ -45,6 +46,7 @@ export default async function CatalogueProductPage({ params, searchParams }: Pag
   return (
     <div className="space-y-5">
       <ResellerTabs active="catalogue" />
+      <OfflineNotice savedAt={new Date().toISOString()} />
       <Link href="/reseller/catalogue" className="inline-block text-sm font-semibold text-brand-700">
         ← Find products
       </Link>

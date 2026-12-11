@@ -159,30 +159,32 @@ export function MarginCalculator({
       </div>
 
       {lead && quote?.ok && (
-        <dl aria-label="Price breakdown" className="space-y-1.5 rounded-xl bg-stone-50 p-3 text-[15px] ring-1 ring-stone-200">
-          <div className="flex justify-between gap-3">
-            <dt>Buyer pays{varies ? " (from)" : ""}</dt>
-            <dd className="shrink-0 whitespace-nowrap font-bold tabular-nums">{formatNaira(lead.sellingKobo)}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-stone-600">
-            <dt>Supplier gets</dt>
-            <dd className="shrink-0 whitespace-nowrap tabular-nums">{formatNaira(lead.baseKobo)}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-stone-600">
-            <dt>Your profit</dt>
-            <dd className="shrink-0 whitespace-nowrap tabular-nums">{formatNaira(lead.marginKobo)}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-stone-600">
-            <dt>CampusPlug fee ({formatBps(platformFeeBps)} of profit)</dt>
-            <dd className="shrink-0 whitespace-nowrap tabular-nums">−{formatNaira(lead.feeKobo)}</dd>
-          </div>
-          <div className="flex justify-between gap-3 border-t border-stone-200 pt-1.5 text-brand-800">
-            <dt className="font-semibold">You keep per sale</dt>
-            <dd className="shrink-0 whitespace-nowrap text-lg font-bold tabular-nums">{formatNaira(lead.takeHomeKobo)}</dd>
-          </div>
+        <div className="space-y-1.5 rounded-xl bg-stone-50 p-3 text-[15px] ring-1 ring-stone-200">
+          <dl aria-label="Price breakdown" className="space-y-1.5">
+            <div className="flex justify-between gap-3">
+              <dt>Buyer pays{varies ? " (from)" : ""}</dt>
+              <dd className="shrink-0 whitespace-nowrap font-bold tabular-nums">{formatNaira(lead.sellingKobo)}</dd>
+            </div>
+            <div className="flex justify-between gap-3 text-stone-600">
+              <dt>Supplier gets</dt>
+              <dd className="shrink-0 whitespace-nowrap tabular-nums">{formatNaira(lead.baseKobo)}</dd>
+            </div>
+            <div className="flex justify-between gap-3 text-stone-600">
+              <dt>Your profit</dt>
+              <dd className="shrink-0 whitespace-nowrap tabular-nums">{formatNaira(lead.marginKobo)}</dd>
+            </div>
+            <div className="flex justify-between gap-3 text-stone-600">
+              <dt>CampusPlug fee ({formatBps(platformFeeBps)} of profit)</dt>
+              <dd className="shrink-0 whitespace-nowrap tabular-nums">−{formatNaira(lead.feeKobo)}</dd>
+            </div>
+            <div className="flex justify-between gap-3 border-t border-stone-200 pt-1.5 text-brand-800">
+              <dt className="font-semibold">You keep per sale</dt>
+              <dd className="shrink-0 whitespace-nowrap text-lg font-bold tabular-nums">{formatNaira(lead.takeHomeKobo)}</dd>
+            </div>
+          </dl>
           <p className="pt-1 text-xs text-stone-500">The buyer also pays the supplier&apos;s delivery fee. It goes to the supplier, who delivers.</p>
           {lead.marginKobo === 0 && <p className="text-xs text-accent-700">With no profit you earn nothing on this product.</p>}
-        </dl>
+        </div>
       )}
 
       {quote?.ok && varies && (

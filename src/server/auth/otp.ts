@@ -83,9 +83,10 @@ export async function requestOtp(
     }
   }
 
-  // Hourly caps per phone (all purposes) and per IP.
+  // Hourly caps per phone and purpose, and per IP. Per purpose so that someone requesting sign-in codes for a
+  // victim's number can't also block their checkout, bank account or refund codes (security review, M7).
   const recentForPhone = await db.otpChallenge.findMany({
-    where: { phone, createdAt: { gt: hourAgo } },
+    where: { phone, purpose: input.purpose, createdAt: { gt: hourAgo } },
     orderBy: { createdAt: "asc" },
     select: { createdAt: true },
   });

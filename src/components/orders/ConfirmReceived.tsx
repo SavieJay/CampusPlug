@@ -2,11 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { api } from "../api";
 import { Alert, Button, Card } from "../ui";
 
 /** "I got my order": the buyer's confirmation, which completes the order and pays the seller. */
-export function ConfirmReceived({ token, delivered }: { token: string; delivered: boolean }) {
+export function ConfirmReceived({ token, delivered, locale = "en" }: { token: string; delivered: boolean; locale?: Locale }) {
+  const t = translator(locale);
   const router = useRouter();
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -27,26 +29,24 @@ export function ConfirmReceived({ token, delivered }: { token: string; delivered
 
   return (
     <Card className="space-y-3">
-      <h2 className="font-bold">Got your order?</h2>
+      <h2 className="font-bold">{t("order.confirm.title")}</h2>
       <p className="text-sm text-stone-700">
-        {delivered
-          ? "The seller says it was delivered. Confirm once you have it and everything is right."
-          : "If you already have it, confirm here. Only do this once you have your order."}
+        {delivered ? t("order.confirm.delivered") : t("order.confirm.early")}
       </p>
       {error && <Alert tone="error">{error}</Alert>}
       {!sure ? (
         <Button type="button" block onClick={() => setSure(true)}>
-          I got my order
+          {t("order.confirm.button")}
         </Button>
       ) : (
         <div className="space-y-2">
-          <p className="text-sm font-semibold">This releases your payment to the seller. Is everything right?</p>
+          <p className="text-sm font-semibold">{t("order.confirm.sure")}</p>
           <div className="flex gap-2">
             <Button type="button" variant="secondary" disabled={busy} onClick={() => setSure(false)}>
-              Not yet
+              {t("order.confirm.notYet")}
             </Button>
             <Button type="button" className="flex-1" disabled={busy} onClick={() => void confirm()}>
-              {busy ? "Please wait…" : "Yes, I have it"}
+              {busy ? t("order.confirm.wait") : t("order.confirm.yes")}
             </Button>
           </div>
         </div>

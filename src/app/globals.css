@@ -17,6 +17,9 @@
   --color-accent-400: #fbb440;
   --color-accent-500: #f39b12;
   --color-accent-700: #a85a06;
+
+  /* Tailwind's stone-500 is 4.48:1 on our tinted panels: a shade darker keeps hint text at 4.5:1+ (WCAG AA). */
+  --color-stone-500: #736b65;
 }
 
 :root {
@@ -30,6 +33,12 @@ html {
 
 body {
   @apply bg-stone-50 text-stone-900 antialiased;
+}
+
+/* While a page streams in behind its skeleton, keep the footer below the fold so it doesn't jump (CLS). */
+main:has(> [aria-busy="true"]),
+main:has(> * > [aria-busy="true"]) {
+  min-height: 100dvh;
 }
 
 /* Visible keyboard focus everywhere. */

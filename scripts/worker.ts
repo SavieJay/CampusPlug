@@ -29,7 +29,8 @@ async function main() {
     const started = Date.now();
     try {
       const result = await runScheduledJobs(deps);
-      if (result.checked || result.boostsExpired || result.errors || result.acceptTimeouts || result.autoCompleted || result.payoutsSettled) console.info("[worker]", JSON.stringify(result));
+      // Log only runs that did something.
+      if (Object.values(result as Record<string, unknown>).some((v) => (typeof v === "number" ? v > 0 : Array.isArray(v) && v.length > 0))) console.info("[worker]", JSON.stringify(result));
     } catch (err) {
       console.error("[worker] run failed:", err);
     }

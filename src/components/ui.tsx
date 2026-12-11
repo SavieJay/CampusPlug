@@ -12,7 +12,7 @@ const variants: Record<Variant, string> = {
   secondary: "bg-white text-stone-900 ring-1 ring-stone-300 hover:bg-stone-100 disabled:text-stone-400",
   ghost: "text-brand-700 hover:bg-brand-50 disabled:text-stone-400",
   danger: "bg-red-700 text-white hover:bg-red-800 disabled:bg-red-700/50",
-  whatsapp: "bg-[#1f8f4e] text-white hover:bg-[#187a42]",
+  whatsapp: "bg-[#187a42] text-white hover:bg-[#146a39]",
 };
 
 const base =

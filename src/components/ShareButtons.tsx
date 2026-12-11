@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { translator, type Locale } from "@/lib/i18n";
 import { whatsAppHref } from "@/lib/share";
 import { Button } from "./ui";
 
@@ -20,13 +21,16 @@ export function ShareButtons({
   url,
   message,
   card,
-  label = "Share on WhatsApp",
+  label,
+  locale = "en",
 }: {
   url: string;
   message: string;
   card?: { url: string; fileName: string };
   label?: string;
+  locale?: Locale;
 }) {
+  const t = translator(locale);
   const [note, setNote] = useState<string | null>(null);
   const [showLink, setShowLink] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,10 +56,10 @@ export function ShareButtons({
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(href), 10_000);
-      setNote("Picture saved. Post it on your WhatsApp Status with the link.");
+      setNote(t("share.pictureSaved"));
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return; // closed the share sheet
-      setNote("Couldn't get the picture. Check your connection and try again.");
+      setNote(t("share.pictureFailed"));
     } finally {
       setBusy(false);
     }
@@ -65,7 +69,7 @@ export function ShareButtons({
     setNote(null);
     try {
       await navigator.clipboard.writeText(url);
-      setNote("Link copied.");
+      setNote(t("share.linkCopied"));
     } catch {
       setShowLink(true);
     }
@@ -78,33 +82,33 @@ export function ShareButtons({
           href={whatsAppHref(message)}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1f8f4e] px-4 text-[15px] font-semibold text-white hover:bg-[#187a42]"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#187a42] px-4 text-[15px] font-semibold text-white hover:bg-[#146a39]"
         >
           {WHATSAPP_ICON}
-          {label}
+          {label ?? t("share.whatsapp")}
         </a>
         {card && (
           <Button type="button" variant="secondary" disabled={busy} onClick={() => void sharePicture()}>
-            {busy ? "Getting picture…" : "Share picture"}
+            {busy ? t("share.gettingPicture") : t("share.picture")}
           </Button>
         )}
         <Button type="button" variant="secondary" onClick={() => void copyLink()}>
-          Copy link
+          {t("share.copyLink")}
         </Button>
       </div>
       {card && (
         <p className="text-sm text-stone-600">
           <a href={`${card.url}?download=1`} download={card.fileName} className="font-semibold text-brand-700 underline">
-            Download the picture
+            {t("share.download")}
           </a>{" "}
-          for your WhatsApp Status.
+          {t("share.forStatus")}
         </p>
       )}
       {showLink && (
         <input
           readOnly
           value={url}
-          aria-label="Link to copy"
+          aria-label={t("share.linkToCopy")}
           onFocus={(e) => e.currentTarget.select()}
           className="block w-full min-h-11 rounded-xl bg-white px-3 text-base ring-1 ring-stone-300"
         />

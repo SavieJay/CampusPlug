@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { HeaderActions, HeaderActionsFallback, HeaderShell } from "@/components/AppHeader";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { LocalizedText } from "@/components/LocalizedText";
 import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
 
@@ -26,7 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en">
       <body className="flex min-h-dvh flex-col">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-white focus:p-2">
-          Skip to content
+          <LocalizedText k="nav.skip" />
         </a>
         <HeaderShell>
           <Suspense fallback={<HeaderActionsFallback />}>
@@ -39,10 +40,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <footer className="border-t border-stone-200 bg-white">
           <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 text-sm text-stone-600">
             <Link href="/privacy" className="hover:text-stone-900">
-              Privacy
+              <LocalizedText k="nav.privacy" />
             </Link>
             <Link href="/prohibited-items" className="hover:text-stone-900">
-              Prohibited items
+              <LocalizedText k="nav.prohibited" />
             </Link>
             <span className="ml-auto">
               <LanguageSwitcher />
