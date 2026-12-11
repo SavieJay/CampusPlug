@@ -150,6 +150,30 @@ export async function seedDemo(db: Db) {
     });
   }
 
+  // One promoted product so the catalogue's "Promoted" slot has something to show (D22). Renewed on each seed.
+  const lampId = products.get("rechargeable-reading-lamp")!;
+  const now = new Date();
+  const activeBoost = await db.productBoost.findFirst({
+    where: { productId: lampId, status: "ACTIVE", startsAt: { lte: now }, endsAt: { gt: now } },
+    select: { id: true },
+  });
+  if (!activeBoost) {
+    const plan = await db.boostPlan.findFirstOrThrow({ where: { durationHours: 168 } });
+    const lamp = await db.product.findUniqueOrThrow({ where: { id: lampId }, select: { supplierId: true } });
+    await db.productBoost.create({
+      data: {
+        productId: lampId,
+        supplierId: lamp.supplierId,
+        planId: plan.id,
+        priceKobo: plan.priceKobo,
+        durationHours: plan.durationHours,
+        status: "ACTIVE",
+        startsAt: now,
+        endsAt: new Date(now.getTime() + plan.durationHours * 3_600_000),
+      },
+    });
+  }
+
   const runnerUser = await upsertUser(DEMO_USERS.runner.phone, DEMO_USERS.runner.name, ["RUNNER"]);
   await db.runnerProfile.upsert({
     where: { userId: runnerUser.id },

@@ -15,8 +15,9 @@ It's a mobile-first installable web app (PWA), built for 360px screens and 3G co
 |---|---|
 | 1. Foundation: schema, seed, phone-OTP auth, roles, PWA shell | ✅ done |
 | 2. Supplier side: products, photos, variants, stock, delivery fees | ✅ done |
-| 3. Reseller side | next |
-| 4. Checkout & payments · 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
+| 3. Reseller side: catalogue, profit calculator, my store, share links and photo cards | ✅ done |
+| 4. Checkout & payments | next |
+| 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
 
 What works today:
 
@@ -27,8 +28,12 @@ What works today:
   pay-on-delivery switch per product; drafts, publish, pause, delete; listings that look prohibited go
   to review instead of going live. Suppliers set their own delivery fees per campus (pickup point, hostel
   delivery, other campuses).
-- **Resellers:** a public storefront at `/s/<slug>` with a WhatsApp share button, showing take-home profit after
-  CampusPlug's 10% fee. Resellers set any profit they like.
+- **Resellers:** browse a catalogue (their campus by default; filters for campus, category, price, supplier
+  rating; search; boosted products first, marked "Promoted"); set any profit per product as ₦ or % and see what
+  buyers pay and what they keep after CampusPlug's 10%; manage "My store" (name, tagline, link); share each
+  product on WhatsApp, as a photo card for WhatsApp Status (800×1000 JPEG under 100 KB), or as a link.
+- **Buyers:** a public store at `/s/<slug>` and product pages at `/s/<slug>/p/<code>` with selling prices only,
+  options, delivery fees and a link preview card. Ordering arrives in Milestone 4.
 
 Fees: CampusPlug takes 10% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
 supplier arranges delivery and receives the delivery fee. See [`docs/PLAN.md`](docs/PLAN.md) §3.
@@ -85,8 +90,8 @@ Any other Nigerian number creates a new account and goes through onboarding. To 
 ## Tests
 
 ```bash
-npm run test:unit      # pure logic: money, fee split, pay on delivery, product input, image processing, moderation
-npm run test:int       # against a real Postgres: OTP, sessions, products and ownership, photos, delivery rates, DB guards
+npm run test:unit      # pure logic: money, fee split, pay on delivery, product input, images, moderation, profit calculator, share card
+npm run test:int       # against a real Postgres: OTP, sessions, products and ownership, catalogue, store items, public pages, DB guards
 npm test               # both
 
 npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers
@@ -114,13 +119,17 @@ src/
   lib/                   shared, framework-free helpers: money, phone, i18n, env, crypto, slugs
   server/                server-only domain code
     auth/                OTP, sessions, RBAC guards, account lifecycle
-      catalogue/           products, variants, photos, delivery rates
+      catalogue/           products, variants, photos, delivery rates, the reseller catalogue
+    reseller/            store items, profit settings, store details
+    storefront/          public store and product pages (selling prices only)
+    share/               share card image (next/og + sharp)
     images/              upload size limit, type sniffing, resizing to WebP
     money/, ledger/      fee split, pay-on-delivery rules, balances (grows in M3–M5)
     providers/sms/       SMS interface + mock, Termii (SMS and WhatsApp), Africa's Talking
     providers/storage/   local disk (served from /media) and S3-compatible storage
   generated/prisma/      Prisma client (generated, git-ignored)
 public/sw.js             hand-written service worker
+assets/fonts/            Noto Sans subset with ₦ for share cards (OFL)
 tests/                   unit/, integration/, e2e/, support/
 scripts/                 admin:grant, assets:generate, test DB bootstrap
 ```

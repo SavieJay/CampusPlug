@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ProductPhoto } from "@/components/ProductPhoto";
 import { Alert, Card } from "@/components/ui";
 import { formatNaira } from "@/lib/money";
-import { publicStorefront } from "@/server/dashboards";
+import { priceLabel, publicStorefront } from "@/server/storefront/public";
 import { db } from "@/server/db";
 import { getT } from "@/server/i18n";
 
@@ -37,13 +38,14 @@ export default async function StorefrontPage({ params }: PageProps<"/s/[slug]">)
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {store.items.map((item, i) => (
             <li key={item.code}>
-              <Card className="overflow-hidden p-0">
+              <Link href={`/s/${store.slug}/p/${item.code}`} className="block h-full overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 hover:ring-brand-500">
                 <ProductPhoto src={item.image?.url} alt={item.image?.alt ?? item.title} size={360} priority={i < 2} className="aspect-square h-auto w-full rounded-none" />
                 <div className="p-3">
                   <p className="line-clamp-2 text-sm font-medium">{item.title}</p>
-                  <p className="mt-1 font-bold text-brand-800">{formatNaira(item.priceKobo)}</p>
+                  <p className="mt-1 font-bold text-brand-800">{priceLabel(item, formatNaira)}</p>
+                  {item.soldOut && <p className="text-xs font-semibold text-red-700">Sold out</p>}
                 </div>
-              </Card>
+              </Link>
             </li>
           ))}
         </ul>

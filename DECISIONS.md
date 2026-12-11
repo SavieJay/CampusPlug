@@ -211,3 +211,44 @@ percentages is gone too). The one remaining ceiling is the platform's maximum or
 (`checkResellerMargin` in `src/server/money/pricing.ts`). That cap keeps amounts inside the database's integer range
 and limits fraud exposure; admins can raise it. Suppliers' product form now explains that resellers add their own
 profit on top and that the supplier always gets their own price in full.
+
+## Milestone 3: Reseller side
+
+### D33. Share card: next/og with a bundled Noto Sans subset, re-encoded as JPEG
+`/s/<store>/p/<code>/card.jpg` is the image resellers post to WhatsApp Status and the page's link preview
+(`og:image`). It's 800×1000 (Instagram's 4:5 portrait): photo, store name, title, selling price, store link and
+"Order now". The font bundled with `next/og` has no ₦, so `assets/fonts/` carries Noto Sans (OFL) subset to Latin
+plus ₦ (~22 KB per weight). Satori renders PNG (~1 MB with a photo); sharp re-encodes it as JPEG at stepped quality
+until it's ≤100 KB (a noisy worst-case photo lands at ~90 KB, real ones at ~30 KB). An ETag built from the item,
+product, price and photo lets phones and CDNs revalidate with a 304 instead of downloading it again. "Share photo
+card" uses the phone's share sheet with the image file where the browser supports it, and downloads it otherwise.
+
+### D34. Catalogue rules
+- Defaults to the reseller's own campus; "All campuses" or any single campus can be picked. Filters: category,
+  price range (on the supplier's price, which is what resellers see), minimum average supplier rating (ratings
+  arrive in M6, so the filter shows only rated suppliers), search in title and description, sort by newest or
+  price. Malformed URL parameters are ignored rather than shown as errors.
+- Only live, in-stock products from open suppliers appear.
+- Promoted (D22): up to `boostSlotsPerPage` active boosts **matching the current filters** go first, picked at
+  random on each page view so every boosted product gets seen; a promoted product isn't repeated in the same
+  page's ordinary results. Pages are numbered (20 per page, up to 50 pages); cursor paging can replace it if
+  the catalogue grows large.
+
+### D35. Removing a product from a store hides it; share links keep working
+A store item is never deleted: removing it hides it. Links already shared open a "no longer available" page
+pointing to the rest of the store instead of a dead page, the item's short code is never reused for another
+product, and adding the product back restores the same link. Changing the store link itself does break old
+links; the settings form warns before saving. A redirect from old store links can be added later if needed.
+
+### D36. One calculator for the browser and the server
+`src/lib/margin.ts` parses the profit (₦ amount or %, any size) and computes, per option, what the buyer pays and
+what the reseller keeps after the 10% fee. The calculator and the server's save use the same code, so the
+numbers can't disagree. The fee shown is per item; at checkout it's computed once on the order's total
+profit (D19), which for several items can differ from the per-item sum by at most a kobo.
+
+### D37. Buyer pages show selling prices only, and wait for checkout
+The public store and product pages read through `src/server/storefront/public.ts`, which never returns the
+supplier's price or the profit split; integration and end-to-end tests check that neither appears. Until
+checkout lands in Milestone 4 the product page's "Order now" button is disabled with a note. These pages are
+rendered per request for now; caching them with `"use cache"` and tags is part of the Milestone 7
+performance pass.

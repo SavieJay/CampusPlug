@@ -7,6 +7,8 @@ import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  // Makes share-card and other metadata URLs absolute (link previews need full URLs).
+  metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3000"),
   title: { default: "CampusPlug", template: "%s · CampusPlug" },
   description: "Resell campus products on WhatsApp with no stock and no upfront money. Built for Nigerian university students.",
   applicationName: "CampusPlug",

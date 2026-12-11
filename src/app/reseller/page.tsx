@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ProductPhoto } from "@/components/ProductPhoto";
 import { ShareStoreButton } from "@/components/ShareStoreButton";
-import { Alert, Card, PageTitle, Stat } from "@/components/ui";
+import { Alert, Card, LinkButton, PageTitle, Stat } from "@/components/ui";
 import { env } from "@/lib/env";
 import { formatBps, formatNaira } from "@/lib/money";
 import { requireArea } from "@/server/auth/current";
@@ -33,6 +33,13 @@ export default async function ResellerPage() {
         {store.isPaused && <Alert tone="info">Your store is paused. Buyers can&apos;t check out until you resume.</Alert>}
       </Card>
 
+      <div className="grid grid-cols-2 gap-3">
+        <LinkButton href="/reseller/catalogue">Find products</LinkButton>
+        <LinkButton href="/reseller/store" variant="secondary">
+          My store
+        </LinkButton>
+      </div>
+
       <section aria-label="Earnings" className="grid grid-cols-3 gap-2">
         <Stat label="Pending" value={formatNaira(data.pendingKobo)} hint="In escrow" />
         <Stat label="Available" value={formatNaira(data.availableKobo)} hint="Ready to withdraw" />
@@ -50,7 +57,13 @@ export default async function ResellerPage() {
         </div>
         {store.items.length === 0 ? (
           <Card>
-            <p className="text-sm text-stone-600">Your store is empty. Products you pick from the catalogue will show here.</p>
+            <p className="text-sm text-stone-600">
+              Your store is empty.{" "}
+              <Link href="/reseller/catalogue" className="font-semibold text-brand-700">
+                Find products to sell
+              </Link>
+              , set your profit, and they&apos;ll show here.
+            </p>
           </Card>
         ) : (
           <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200">

@@ -78,3 +78,21 @@ export async function cameraPhoto(): Promise<{ name: string; mimeType: string; b
   const buffer = await sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
   return { name: "IMG_20261209_101500.jpg", mimeType: "image/jpeg", buffer };
 }
+
+/** Signs up a brand-new reseller (on UNILAG) and lands on the reseller dashboard. Returns the store link slug. */
+export async function signUpReseller(page: Page, storeName: string): Promise<string> {
+  const slug = `e2e-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+  await signIn(page, randomLocalPhone());
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await page.getByLabel("Your name").fill("E2E Reseller");
+  await page.getByLabel("Your campus").selectOption({ label: "UNILAG · University of Lagos" });
+  await page.getByLabel(/I want to resell/i).check();
+  await page.getByLabel("Store name").fill(storeName);
+  await page.getByLabel("Store link").fill(slug);
+  await page.getByLabel(/I have read the privacy notice/i).check();
+  await page.getByRole("button", { name: /finish setup/i }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto("/reseller");
+  await expect(page.getByRole("heading", { name: storeName })).toBeVisible();
+  return slug;
+}

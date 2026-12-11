@@ -2,7 +2,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { seed } from "../../prisma/seed";
 import { CAMPUSES, DEMO_PRODUCTS } from "../../prisma/seed-data";
 import { createDbClient } from "@/server/db";
-import { publicStorefront, resellerOverview } from "@/server/dashboards";
+import { resellerOverview } from "@/server/dashboards";
+import { publicStorefront } from "@/server/storefront/public";
 
 const db = createDbClient();
 afterAll(() => db.$disconnect());
