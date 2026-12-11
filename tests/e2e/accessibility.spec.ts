@@ -60,7 +60,7 @@ test.describe("Milestone 7: accessibility", () => {
     if (catalogueItem) await expectAccessible(ada, catalogueItem);
 
     const titi = await signedIn(browser, "08000000002", "/supplier");
-    for (const path of ["/supplier", "/supplier/orders", "/supplier/products/new", "/supplier/delivery", "/supplier/verify"]) await expectAccessible(titi, path);
+    for (const path of ["/supplier", "/supplier/orders", "/supplier/products/new", "/supplier/delivery", "/supplier/verify", "/payouts"]) await expectAccessible(titi, path);
 
     const admin = await signedIn(browser, "08000000001", "/admin");
     for (const path of ["/admin", "/admin/disputes", "/admin/refunds", "/admin/moderation", "/admin/verification", "/admin/payouts", "/admin/users?q=ada", "/admin/campuses", "/admin/settings"]) {

@@ -461,7 +461,7 @@ describe("payouts", () => {
     expect(overview.history[0]).toMatchObject({ id: payout.id, status: "PAID" });
   });
 
-  it("needs a bank account; supplier earnings need verified identity", async () => {
+  it("needs a bank account; supplier earnings need verified identity and an account in that name", async () => {
     const noBank = await reseller("");
     await expect(requestPayout(pay, noBank.user, { source: "RESELLER", amount: "1000" })).rejects.toMatchObject({ status: 409, code: "no_bank_account" });
     expect((await payoutOverview(db, noBank.user)).balances[0]?.blocked).toBe("no_bank");
@@ -473,6 +473,10 @@ describe("payouts", () => {
     await expect(requestPayout(pay, supplier, { source: "SUPPLIER", amount: "1000" })).rejects.toMatchObject({ status: 403, code: "kyc_required" });
     expect((await payoutOverview(db, supplier)).balances).toEqual([expect.objectContaining({ source: "SUPPLIER", available: 250_000, blocked: "kyc" })]);
     await db.supplierProfile.update({ where: { id: s.supplier.id }, data: { kycStatus: "VERIFIED" } });
+    // Verified with no name on record, and the mock bank's account name is "CAMPUSPLUG TEST ACCOUNT …": held until an
+    // admin approves the account (D72; the rules are tested in account-names.test.ts).
+    await expect(requestPayout(pay, supplier, { source: "SUPPLIER", amount: "2500" })).rejects.toMatchObject({ status: 409, code: "account_name_mismatch" });
+    await db.bankAccount.updateMany({ where: { userId: supplier.id }, data: { nameReviewStatus: "APPROVED" } });
     expect((await requestPayout(pay, supplier, { source: "SUPPLIER", amount: "2500" })).status).toBe("PAID");
     expect(await userBalanceKobo(db, supplier.id, "SUPPLIER_BALANCE")).toBe(0);
   });

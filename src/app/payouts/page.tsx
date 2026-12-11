@@ -45,6 +45,7 @@ export default async function PayoutsPage() {
           availableKobo={b.available}
           minPayoutKobo={data.minPayoutKobo}
           blocked={b.blocked}
+          accountNameProblem={b.source === "SUPPLIER" ? data.accountName : null}
         />
       ))}
 

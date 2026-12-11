@@ -138,13 +138,20 @@ export async function decideKyc(db: Db, adminId: string, checkId: string, raw: z
   }
   try {
     return await db.$transaction(async (tx) => {
-      const check = await tx.kycCheck.findUnique({ where: { id: checkId }, select: { id: true, userId: true, status: true } });
+      const check = await tx.kycCheck.findUnique({ where: { id: checkId }, select: { id: true, userId: true, status: true, matchedName: true, user: { select: { name: true } } } });
       if (!check) throw new AppError("not_found", "Check not found", 404);
       if (check.status !== "PENDING") throw new AppError("conflict", "This check has already been decided.", 409);
       const status = input.decision === "approve" ? ("VERIFIED" as const) : ("REJECTED" as const);
       await tx.kycCheck.update({
         where: { id: check.id },
-        data: { status, verifiedAt: status === "VERIFIED" ? now : null, failureReason: status === "REJECTED" ? input.reason : null },
+        data: {
+          status,
+          verifiedAt: status === "VERIFIED" ? now : null,
+          failureReason: status === "REJECTED" ? input.reason : null,
+          // The name the admin approved is the one supplier payouts are checked against (D72): the record's name if
+          // the provider found one, else the name on the account when the admin looked.
+          ...(status === "VERIFIED" ? { matchedName: check.matchedName ?? check.user.name } : {}),
+        },
       });
       await tx.supplierProfile.updateMany({ where: { userId: check.userId }, data: { kycStatus: status } });
       await audit(tx, adminId, `kyc.${input.decision}`, { type: "KycCheck", id: check.id }, input.reason ? { reason: input.reason } : undefined);

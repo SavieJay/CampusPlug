@@ -7,6 +7,7 @@ import type { Db, DbLike, DbTx } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { userBalanceKobo } from "@/server/ledger/balances";
 import { credit, debit, platformAccount, postLedger, userAccount } from "@/server/ledger/post";
+import { ACCOUNT_NAME_FIELDS, checkAccountName, verifiedSupplierName, type AccountNameCheck } from "./account-names";
 import { gatewayFor, PaymentGatewayError, type Bank, type PaymentGateway, type PayoutTransferResult } from "@/server/providers/payments";
 
 /**
@@ -20,7 +21,7 @@ export type PayoutDeps = { db: Db; gateway: PaymentGateway; now?: () => Date };
 export type BankAccountDeps = PayoutDeps & { secret: string };
 export type PayoutSource = "SUPPLIER" | "RESELLER";
 /** Why a balance can't be withdrawn right now. */
-export type PayoutBlock = "kyc" | "in_flight" | "too_low" | "no_bank";
+export type PayoutBlock = "kyc" | "account_name" | "in_flight" | "too_low" | "no_bank";
 export type PayoutOutcome = "paid" | "failed" | "reversed" | "pending" | "unchanged";
 
 export const BALANCE_TYPE = { SUPPLIER: "SUPPLIER_BALANCE", RESELLER: "RESELLER_BALANCE" } as const;
@@ -85,6 +86,13 @@ export async function saveBankAccount(deps: BankAccountDeps, user: Pick<SessionU
   return db.$transaction(async (tx) => {
     await lockUserFunds(tx, user.id);
     await tx.bankAccount.updateMany({ where: { userId: user.id }, data: { isDefault: false } });
+    // An admin's approval is for the name they saw: if the bank now gives another name, it's checked again (D72).
+    const existing = await tx.bankAccount.findUnique({
+      where: { userId_bankCode_accountNumber: { userId: user.id, bankCode: resolved.bank.code, accountNumber: resolved.accountNumber } },
+      select: { accountName: true },
+    });
+    const nameChanged = existing !== null && existing.accountName !== resolved.accountName;
+    const clearReview = { nameReviewStatus: null, nameReviewRequest: null, nameReviewRequestedAt: null, nameReviewReason: null, nameReviewedAt: null, nameReviewedById: null };
     return tx.bankAccount.upsert({
       where: { userId_bankCode_accountNumber: { userId: user.id, bankCode: resolved.bank.code, accountNumber: resolved.accountNumber } },
       create: {
@@ -98,7 +106,15 @@ export async function saveBankAccount(deps: BankAccountDeps, user: Pick<SessionU
         verifiedAt: now,
       },
       // A provider's saved recipient belongs to that provider: drop it if the provider changed.
-      update: { accountName: resolved.accountName, bankName: resolved.bank.name, isDefault: true, verifiedAt: now, provider: deps.gateway.name, recipientCode: null },
+      update: {
+        accountName: resolved.accountName,
+        bankName: resolved.bank.name,
+        isDefault: true,
+        verifiedAt: now,
+        provider: deps.gateway.name,
+        recipientCode: null,
+        ...(nameChanged ? clearReview : {}),
+      },
       select: { id: true, bankName: true, accountNumber: true, accountName: true },
     });
   });
@@ -109,7 +125,10 @@ export async function saveBankAccount(deps: BankAccountDeps, user: Pick<SessionU
 export async function payoutOverview(db: DbLike, user: Pick<SessionUser, "id" | "roles">) {
   const [config, bankAccount, supplier, history] = await Promise.all([
     db.platformConfig.findUniqueOrThrow({ where: { id: 1 }, select: { minPayoutKobo: true } }),
-    db.bankAccount.findFirst({ where: { userId: user.id, isDefault: true }, select: { id: true, bankName: true, accountNumber: true, accountName: true, verifiedAt: true } }),
+    db.bankAccount.findFirst({
+      where: { userId: user.id, isDefault: true },
+      select: { id: true, bankName: true, accountNumber: true, verifiedAt: true, ...ACCOUNT_NAME_FIELDS },
+    }),
     db.supplierProfile.findUnique({ where: { userId: user.id }, select: { kycStatus: true } }),
     db.payout.findMany({
       where: { userId: user.id },
@@ -118,6 +137,9 @@ export async function payoutOverview(db: DbLike, user: Pick<SessionUser, "id" | 
       select: { id: true, source: true, amountKobo: true, status: true, requestedAt: true, paidAt: true, failureReason: true, bankAccount: { select: { bankName: true, accountNumber: true } } },
     }),
   ]);
+  // Supplier earnings need the account in the verified name, or approved by an admin (D72).
+  const accountName: AccountNameCheck | null =
+    supplier?.kycStatus === "VERIFIED" && bankAccount ? checkAccountName(await verifiedSupplierName(db, user.id), bankAccount) : null;
   const sources: PayoutSource[] = [];
   if (user.roles.includes("SUPPLIER") && supplier) sources.push("SUPPLIER");
   if (user.roles.includes("RESELLER")) sources.push("RESELLER");
@@ -125,11 +147,29 @@ export async function payoutOverview(db: DbLike, user: Pick<SessionUser, "id" | 
     sources.map(async (source) => {
       const available = await userBalanceKobo(db, user.id, BALANCE_TYPE[source]);
       const open = history.find((p) => p.source === source && (p.status === "REQUESTED" || p.status === "PROCESSING")) ?? null;
-      const blocked: PayoutBlock | null = source === "SUPPLIER" && supplier?.kycStatus !== "VERIFIED" ? "kyc" : open ? "in_flight" : available < config.minPayoutKobo ? "too_low" : !bankAccount ? "no_bank" : null;
+      const blocked: PayoutBlock | null =
+        source === "SUPPLIER" && supplier?.kycStatus !== "VERIFIED"
+          ? "kyc"
+          : source === "SUPPLIER" && accountName && !accountName.ok
+            ? "account_name"
+            : open
+              ? "in_flight"
+              : available < config.minPayoutKobo
+                ? "too_low"
+                : !bankAccount
+                  ? "no_bank"
+                  : null;
       return { source, available, open, blocked };
     }),
   );
-  return { minPayoutKobo: config.minPayoutKobo, bankAccount, balances, history, kycStatus: supplier?.kycStatus ?? null };
+  return {
+    minPayoutKobo: config.minPayoutKobo,
+    bankAccount: bankAccount && { id: bankAccount.id, bankName: bankAccount.bankName, accountNumber: bankAccount.accountNumber, accountName: bankAccount.accountName, verifiedAt: bankAccount.verifiedAt },
+    accountName: accountName && !accountName.ok ? accountName : null,
+    balances,
+    history,
+    kycStatus: supplier?.kycStatus ?? null,
+  };
 }
 
 // ───────────────────────────── Requesting a payout ─────────────────────────────
@@ -164,6 +204,13 @@ export async function requestPayout(deps: PayoutDeps, user: Pick<SessionUser, "i
     throw new AppError("kyc_required", "Verify your identity before withdrawing supplier earnings.", 403);
   }
   if (!bankAccount) throw new AppError("no_bank_account", "Add the bank account to pay into first.", 409);
+  if (input.source === "SUPPLIER" && !checkAccountName(await verifiedSupplierName(db, user.id), bankAccount).ok) {
+    throw new AppError(
+      "account_name_mismatch",
+      "Supplier earnings go only to an account in the name you verified with, or one CampusPlug has approved.",
+      409,
+    );
+  }
   if (await db.payout.count({ where: { userId: user.id, source: input.source, status: { in: ["REQUESTED", "PROCESSING"] } } })) throw inFlight();
   if (amount < config.minPayoutKobo) throw fieldError("amount", `The smallest withdrawal is ${formatNaira(config.minPayoutKobo)}`);
 

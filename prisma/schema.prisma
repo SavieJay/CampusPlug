@@ -61,6 +61,12 @@ enum KycStatus {
   REJECTED
 }
 
+enum AccountNameReview {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum KycIdType {
   BVN
   NIN
@@ -912,8 +918,21 @@ model BankAccount {
   verifiedAt    DateTime?
   createdAt     DateTime        @default(now())
 
+  /// Supplier earnings go only to an account in the supplier's verified name, or one an admin approved, such as a
+  /// business account (D72). Cleared when the name on the account changes.
+  nameReviewStatus      AccountNameReview?
+  /// What the supplier said about the account (business name, CAC number), for the admin.
+  nameReviewRequest     String?
+  nameReviewRequestedAt DateTime?
+  /// The admin's reason when turned down; the supplier sees it.
+  nameReviewReason      String?
+  nameReviewedAt        DateTime?
+  nameReviewedById      String?
+
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   payouts Payout[]
+
+  @@index([nameReviewStatus])
 
   @@unique([userId, bankCode, accountNumber])
 }

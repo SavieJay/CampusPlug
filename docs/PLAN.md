@@ -203,7 +203,7 @@ Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS 
 | 4 | **Checkout & payments** ✅ | Variant picker and "Order" on the product page, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Done (D42–D50) |
 | 5 | **Fulfilment & payouts** ✅ | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | Done (D51–D58) |
 | 6 | **Trust & admin** ✅ | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Done (D59–D66) |
-| 7 | **Polish** ✅ | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Done (D67–D71): report in `docs/lighthouse/`, security checklist in README |
+| 7 | **Polish** ✅ | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Done (D67–D72): report in `docs/lighthouse/`, security checklist in README |
 
 ## 7. Open questions
 

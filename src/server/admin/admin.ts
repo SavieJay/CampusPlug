@@ -409,7 +409,7 @@ export async function recentAudit(db: DbLike, take = 30) {
 
 /** The numbers on the admin tabs: what's waiting for someone. */
 export async function adminTabCounts(db: DbLike) {
-  const [disputes, refunds, reports, listings, kyc, runners, payouts] = await Promise.all([
+  const [disputes, refunds, reports, listings, kyc, runners, payouts, accounts] = await Promise.all([
     db.dispute.count({ where: { status: "OPEN" } }),
     db.refund.count({ where: { status: { in: ["OWED", "SENDING"] } } }),
     db.report.count({ where: { status: "OPEN" } }),
@@ -417,6 +417,7 @@ export async function adminTabCounts(db: DbLike) {
     db.kycCheck.count({ where: { status: "PENDING" } }),
     db.runnerProfile.count({ where: { isApproved: false } }),
     db.payout.count({ where: { status: { in: ["REQUESTED", "PROCESSING"] } } }),
+    db.bankAccount.count({ where: { nameReviewStatus: "PENDING" } }),
   ]);
-  return { disputes, refunds, moderation: reports + listings, verification: kyc + runners, payouts };
+  return { disputes, refunds, moderation: reports + listings, verification: kyc + runners + accounts, payouts };
 }

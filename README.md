@@ -54,7 +54,8 @@ What works today:
   `/runner` and can only enter the code. Resellers see their sales and profit at `/reseller/orders`. Pay-on-delivery
   orders take the reseller's profit from the supplier's balance on completion. Everyone is texted at each step.
 - **Payouts (M5):** `/payouts` shows supplier and reseller balances, the bank account (name enquiry, then an SMS
-  code to change it) and past withdrawals. Withdraw any amount from ₦1,000 up to what's available; it's paid by the
+  code to change it) and past withdrawals. Supplier earnings go only to an account in the name the supplier verified
+  with, or one an admin approved, such as a business account (D72). Withdraw any amount from ₦1,000 up to what's available; it's paid by the
   payment provider's transfer API and followed to the bank (webhook or polling). Supplier earnings need verified
   identity first (Trust below; demo suppliers are verified).
 - **Boosts:** bought by bank transfer, or from the supplier's earnings; a boost starts once paid, or when the
@@ -71,7 +72,7 @@ What works today:
   (name checked against the record; unclear cases go to an admin) and can **pause their shop** until a date.
 - **Admin (M6):** `/admin` shows GMV, order counts, platform balances (escrow, revenue, refunds owed), queues and the
   audit log, with tabs for disputes, refunds (send, record as paid, check), moderation (reports, take-downs, listings
-  in review), verification (KYC, runner applications), payouts, users (search, suspend, mark verified student),
+  in review), verification (KYC, suppliers' payout accounts to approve, runner applications), payouts, users (search, suspend, mark verified student),
   campuses (campuses, hostels, pickup points) and settings (fees, limits, timers, pay on delivery, boost plans).
   Every admin action is written to the audit log. Students apply to be runners from their dashboard.
 
@@ -136,7 +137,9 @@ automatically (goes to an admin), and any other 11 digits come back with the acc
 2. Sign in as Titi (0800 000 0002) → **Orders** → the order → **Accept order**. The buyer's delivery code is on the
    tracking page and in the outbox. Optionally pick Segun as the runner, then **Out for delivery**.
 3. Enter the code (as Titi, or as Segun, 0800 000 0006, on `/runner`). The order completes.
-4. Titi and Ada (0800 000 0005) open **Payouts**, add a bank account and withdraw.
+4. Titi and Ada (0800 000 0005) open **Payouts**, add a bank account and withdraw. Titi's account (the mock bank names
+   every account "CAMPUSPLUG TEST ACCOUNT") isn't in her verified name, so she asks for it to be approved, and the
+   admin (0800 000 0001) approves it under **Admin → Verification** first.
 
 For a dispute: in step 3 use **Delivered, but no code?** instead, then on the tracking page **Report a problem**. Sign
 in as the admin (0800 000 0001) → **Disputes** → refund part of it; back on the tracking page, **Get my … back**.
@@ -289,6 +292,8 @@ Reviewed in Milestone 7 (DECISIONS D68). Each line is enforced in code, and most
 - [x] Pay on delivery can't be turned into cash: its limits are checked under the supplier's funds lock inside the
   order transaction, only verified suppliers may owe resellers (up to the admin's limit), a phone can have 3 such
   orders open, and the buyer can't confirm one before it's marked delivered (D71).
+- [x] Supplier earnings go only to an account in the name the supplier verified with, or one an admin approved
+  (a business account); a new name from the bank needs approving again (D72).
 - [x] KYC: only an HMAC of the BVN/NIN and its last 4 digits are stored, never the number; one number can verify one
   account (a unique index); 3 checks a day.
 
@@ -322,7 +327,6 @@ Reviewed in Milestone 7 (DECISIONS D68). Each line is enforced in code, and most
   have a lawyer review the privacy notice.
 - [ ] Run a sandbox payment, payout and refund end to end with the chosen payment provider (see Configuration).
 - [ ] Pick a KYC provider, or run `KYC_PROVIDER=manual` with an admin checking each supplier.
-- [ ] Decide whether supplier payouts must go to an account in the verified name (DECISIONS D71, open question).
 - [ ] The go-live list in [`docs/DEPLOY.md`](docs/DEPLOY.md#before-taking-real-money).
 
 ## Deploying

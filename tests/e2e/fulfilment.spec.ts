@@ -7,6 +7,7 @@ const TITI = "08000000002"; // supplier, identity verified in the demo data
 const ADA = "08000000005"; // reseller
 const SEGUN = "08000000006"; // approved runner on UNILAG
 const TUNDE = "08000000004"; // supplier of the power bank (PWRBNK)
+const ADMIN = "08000000001";
 
 /** Waits for the newest text to a phone that matches `pattern`, and returns the code it carries. */
 async function readCodeFrom(request: APIRequestContext, phoneE164: string, pattern: RegExp): Promise<string> {
@@ -33,18 +34,18 @@ async function signedIn(browser: Browser, phone: string, next: string): Promise<
 }
 
 /** Adds (or replaces) the payout account: name enquiry, then the SMS code to the user's own phone. */
-async function addBankAccount(page: Page, phone: string) {
+async function addBankAccount(page: Page, phone: string, accountNumber = "0123456789") {
   const change = page.getByRole("button", { name: "Change account" });
   if (await change.isVisible()) await change.click();
   await page.getByLabel("Bank", { exact: true }).selectOption({ label: "Access Bank" });
-  await page.getByLabel("Account number").fill("0123456789");
+  await page.getByLabel("Account number").fill(accountNumber);
   await page.getByRole("button", { name: "Check account" }).click();
-  await expect(page.getByTestId("resolved-account-name")).toHaveText("CAMPUSPLUG TEST ACCOUNT 6789");
+  await expect(page.getByTestId("resolved-account-name")).toHaveText(`CAMPUSPLUG TEST ACCOUNT ${accountNumber.slice(-4)}`);
   await page.getByRole("button", { name: "Yes, send me a code" }).click();
   const code = await readCodeFrom(page.request, toE164(phone), /earnings are paid/);
   await page.getByLabel("Code from SMS").fill(code);
   await page.getByRole("button", { name: "Save bank account" }).click();
-  await expect(page.getByText("Access Bank · ••••6789")).toBeVisible();
+  await expect(page.getByText(`Access Bank · ••••${accountNumber.slice(-4)}`)).toBeVisible();
 }
 
 async function withdrawAll(page: Page, card: string) {
@@ -118,10 +119,28 @@ test.describe("Milestone 5: fulfilment and payouts", () => {
     await expect(buyer.getByTestId("order-status")).toHaveText("Completed");
     await expect(buyer.getByTestId("delivery-code")).toHaveCount(0);
 
-    // 4. Titi's earnings are in her balance; she adds her bank account and withdraws.
+    // 4. Titi's earnings are in her balance; she adds her bank account. It isn't in the name she verified with (the
+    //    demo data keeps none), so she asks for it to be approved; an admin approves it, and she withdraws (D72).
+    //    A new account number each run, so it always needs approving.
     await titi.goto("/payouts");
     await expect(titi.getByRole("heading", { name: "Supplier earnings" })).toBeVisible();
-    await addBankAccount(titi, TITI);
+    const titiAccount = `01${String(Math.floor(Math.random() * 1e8)).padStart(8, "0").slice(0, 6)}12`;
+    await addBankAccount(titi, TITI, titiAccount);
+    await titi.reload();
+    const notice = titi.getByTestId("account-name-notice");
+    await expect(notice).toContainText(`CAMPUSPLUG TEST ACCOUNT ${titiAccount.slice(-4)}`);
+    await notice.getByLabel("About this account").fill("Mama Titi's Kitchen business account, CAC BN 1234567");
+    await notice.getByRole("button", { name: "Ask CampusPlug to approve this account" }).click();
+    await expect(titi.getByTestId("account-name-pending")).toBeVisible();
+
+    const admin = await signedIn(browser, ADMIN, "/admin/verification");
+    const review = admin.getByTestId("account-review").filter({ hasText: titiAccount });
+    await expect(review).toContainText("Mama Titi's Kitchen business account");
+    await review.getByRole("button", { name: "Approve account" }).click();
+    await review.getByRole("button", { name: "Yes: Approve account" }).click();
+    await expect(review).toHaveCount(0);
+
+    await titi.reload();
     expect(await withdrawAll(titi, "Supplier earnings")).toBeGreaterThanOrEqual(10_000);
     await expect(titi.getByText("Paid", { exact: true }).first()).toBeVisible();
     await expect(titi.getByTestId("available-supplier")).toHaveText("₦0");

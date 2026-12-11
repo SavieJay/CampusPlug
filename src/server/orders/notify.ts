@@ -259,3 +259,13 @@ export async function notifyKycDecision(deps: NotifyDeps, userId: string, status
       : "CampusPlug: we couldn't verify your identity. Open CampusPlug to see why and try again.";
   await send(deps, { phone: u.phone, userId }, `kyc.${status.toLowerCase()}`, body, `${deps.appUrl}/supplier/verify`);
 }
+
+/** An admin approved or turned down a supplier's payout account (D72). */
+export async function notifyAccountReview(deps: NotifyDeps, userId: string, status: "APPROVED" | "REJECTED") {
+  const u = await deps.db.user.findUniqueOrThrow({ where: { id: userId }, select: { phone: true } });
+  const body =
+    status === "APPROVED"
+      ? "CampusPlug: your bank account is approved for supplier earnings. You can withdraw now."
+      : "CampusPlug: we couldn't approve your bank account for supplier earnings. Open CampusPlug to see why.";
+  await send(deps, { phone: u.phone, userId }, `bank_account.${status.toLowerCase()}`, body, `${deps.appUrl}/payouts`);
+}

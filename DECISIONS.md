@@ -648,10 +648,8 @@ ledger, payout and refund mechanics sound. Fixed from its findings, each with a 
   receives only the last 4 digits of a refund account, never the number or name.
 
 Left as they are, with reasons:
-- Payout bank accounts aren't matched against the name a supplier verified with. **Open question for the owner**:
-  matching would stop a supplier verified with someone else's BVN paying out to a third party's account, but would
-  refuse business accounts ("Ada Ventures"), which some suppliers use. Recommended: require a match, with an admin
-  override for business accounts.
+- Payout bank accounts weren't matched against the name a supplier verified with. The owner chose to require the
+  match, with an admin able to approve business accounts: see D72.
 - A price can change between opening checkout and placing the order; the server always prices the order, and the
   buyer sees the new total on the tracking page before paying. Sending the expected total would let the checkout
   ask again; it's a small change if it's ever reported.
@@ -659,3 +657,19 @@ Left as they are, with reasons:
   these headers, and without a proxy (`0`) the per-IP limit is off and the per-phone limits apply.
 - OPay: whether the status query's `amount.total` is the amount received or requested must be confirmed in the
   sandbox (D47); if it's the requested amount, underpayments would be read as exact. On the go-live list.
+
+### D72. Supplier earnings go to an account in the verified name, or one an admin approved
+Owner decision, 11 Dec 2026, following the security review (D71).
+- A supplier withdrawal is paid only to an account whose name (from the bank's name enquiry) matches the name on the
+  supplier's verified identity record, by D65's rule (two words in common, any order), or to an account an admin
+  approved. Reseller profit isn't affected (resellers don't verify, D65).
+- The name compared is the identity record's (`KycCheck.matchedName`), never the name on the CampusPlug account, which
+  the user can edit. When an admin verifies an identity by hand, the name they approved is kept on the check. A
+  supplier verified with no name on record (the demo data, or a provider that returned none) needs an admin for any
+  account.
+- An account in another name, a business account say, is held: `/payouts` says whose name it is and whose it should
+  be, and the supplier can ask for it to be approved with a note (business name, CAC number). Admins see the request
+  under Verification, with the verified name, the account and the note, and approve it or turn it down with a reason
+  the supplier sees; the supplier is texted either way and can ask again. Every decision is audit-logged.
+- An approval is for the name the admin saw: if the bank later gives that account a different name, it's held again.
+- Checked when the payouts page loads and again when a withdrawal is requested, so a held account can't be paid.

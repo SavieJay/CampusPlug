@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatNaira, koboToNairaInput, type Kobo } from "@/lib/money";
 import { api } from "../api";
-import { Alert, Button, Card, Field, Input } from "../ui";
+import { Alert, Button, Card, Field, Input, Textarea } from "../ui";
 import { BankAccountForm, type SavedAccount } from "./BankAccountForm";
 
 type Bank = { code: string; name: string };
@@ -58,13 +58,91 @@ const BLOCKED_TEXT = {
   no_bank: "Add your bank account above to withdraw.",
 } as const;
 
+export type AccountNameProblem = {
+  reason: "mismatch" | "pending" | "rejected";
+  verifiedName: string | null;
+  accountName: string;
+  rejectReason: string | null;
+};
+
+/**
+ * Supplier earnings go only to an account in the verified name, or one an admin approved (D72). Says which, and
+ * lets the supplier ask for a business account to be approved.
+ */
+function AccountNameNotice({ problem }: { problem: AccountNameProblem }) {
+  const router = useRouter();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  async function ask(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const res = await api("/api/payouts/bank-account/review", { method: "POST", json: { note } });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error.details?.fields?.note ?? res.error.message);
+      return;
+    }
+    setSent(true);
+    router.refresh();
+  }
+
+  if (problem.reason === "pending" || sent) {
+    return (
+      <p className="text-sm text-stone-600" data-testid="account-name-pending">
+        We&apos;re checking that <strong>{problem.accountName}</strong> is your account. We&apos;ll text you when it&apos;s done, usually within a
+        day. Your earnings are safe until then.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-3" data-testid="account-name-notice">
+      <p className="text-sm text-stone-700">
+        Supplier earnings go only to an account in the name you verified with
+        {problem.verifiedName ? (
+          <>
+            {" "}
+            (<strong>{problem.verifiedName}</strong>)
+          </>
+        ) : null}
+        . This account is in the name <strong>{problem.accountName}</strong>.
+      </p>
+      {problem.reason === "rejected" && (
+        <Alert tone="warning">We couldn&apos;t approve this account{problem.rejectReason ? `: ${problem.rejectReason}` : "."}</Alert>
+      )}
+      <p className="text-sm text-stone-600">
+        Change to an account in your own name below, or, if it&apos;s your business&apos;s account, ask us to approve it.
+      </p>
+      <form onSubmit={(e) => void ask(e)} className="space-y-3">
+        <Field label="About this account" htmlFor="account-review-note" error={error ?? undefined} hint="Your business name, and its CAC number if it has one.">
+          <Textarea
+            id="account-review-note"
+            rows={2}
+            maxLength={300}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            aria-invalid={error ? true : undefined}
+          />
+        </Field>
+        <Button type="submit" variant="secondary" block disabled={busy || note.trim().length < 3}>
+          {busy ? "Sending…" : "Ask CampusPlug to approve this account"}
+        </Button>
+      </form>
+    </div>
+  );
+}
+
 /** One balance (supplier or reseller earnings) and the form to withdraw it. */
 export function WithdrawCard(props: {
   source: "SUPPLIER" | "RESELLER";
   title: string;
   availableKobo: Kobo;
   minPayoutKobo: Kobo;
-  blocked: "kyc" | "in_flight" | "too_low" | "no_bank" | null;
+  blocked: "kyc" | "account_name" | "in_flight" | "too_low" | "no_bank" | null;
+  accountNameProblem?: AccountNameProblem | null;
 }) {
   const router = useRouter();
   const [amount, setAmount] = useState(props.availableKobo > 0 ? koboToNairaInput(props.availableKobo) : "");
@@ -108,7 +186,9 @@ export function WithdrawCard(props: {
         <p className="text-sm text-stone-600">You owe this from resellers&apos; profit on pay-on-delivery orders. It comes out of your next online-paid orders.</p>
       )}
       {result && <Alert tone="success">{result}</Alert>}
-      {props.blocked && props.blocked !== "too_low" ? (
+      {props.blocked === "account_name" && props.accountNameProblem ? (
+        <AccountNameNotice problem={props.accountNameProblem} />
+      ) : props.blocked && props.blocked !== "too_low" && props.blocked !== "account_name" ? (
         <p className="text-sm text-stone-600">
           {BLOCKED_TEXT[props.blocked]}{" "}
           {props.blocked === "kyc" && (
