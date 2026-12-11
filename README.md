@@ -15,8 +15,9 @@ It's a mobile-first installable web app (PWA), built for 360px screens and 3G co
 |---|---|
 | 1. Foundation: schema, seed, phone-OTP auth, roles, PWA shell | ✅ done |
 | 2. Supplier side: products, photos, variants, stock, delivery fees | ✅ done |
-| 3. Reseller side | next |
-| 4. Checkout & payments · 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
+| 3. Reseller side: catalogue, margin calculator, my store, storefront, WhatsApp share and share picture | ✅ done |
+| 4. Checkout & payments | next |
+| 5. Fulfilment & payouts · 6. Trust & admin · 7. Polish | planned |
 
 What works today:
 
@@ -27,8 +28,16 @@ What works today:
   pay-on-delivery switch per product; drafts, publish, pause, delete; listings that look prohibited go
   to review instead of going live. Suppliers set their own delivery fees per campus (pickup point, hostel
   delivery, other campuses).
-- **Resellers:** a public storefront at `/s/<slug>` with a WhatsApp share button, showing take-home profit after
-  CampusPlug's 10% fee. Resellers set any profit they like.
+- **Resellers:** a catalogue of live, in-stock products from suppliers who deliver to their campus, with search,
+  category, campus, pay-on-delivery and price filters; boosted products lead each page, marked "Promoted". A
+  margin calculator per product: any profit in naira or percent, quick picks, and what they keep after
+  CampusPlug's 10% fee, per option. "My store": add, reprice, reorder and remove products; store name,
+  tagline, campus and pause in Settings. Each product gets a share link `/s/<store>/p/<code>` with a
+  WhatsApp message (title, price, campus, link) and a share picture (1080px JPEG under 100 KB) to post on
+  WhatsApp Status.
+- **Buyers:** the reseller's storefront `/s/<store>` and product pages with photos, options, "Only 3 left"
+  hints and delivery options for the store's campus, at the reseller's selling price only. Ordering opens in
+  Milestone 4; for now the product page says so.
 
 Fees: CampusPlug takes 10% of the reseller's profit on each sale; suppliers pay only for optional boosts. The
 supplier arranges delivery and receives the delivery fee. See [`docs/PLAN.md`](docs/PLAN.md) §3.
@@ -85,8 +94,8 @@ Any other Nigerian number creates a new account and goes through onboarding. To 
 ## Tests
 
 ```bash
-npm run test:unit      # pure logic: money, fee split, pay on delivery, product input, image processing, moderation
-npm run test:int       # against a real Postgres: OTP, sessions, products and ownership, photos, delivery rates, DB guards
+npm run test:unit      # pure logic: money, fee split, margin calculator, catalogue ranking, share picture, pay on delivery, product input, images, moderation
+npm run test:int       # against a real Postgres: OTP, sessions, products, photos, delivery rates, catalogue filters and boosts, reseller stores, buyer pages, DB guards
 npm test               # both
 
 npm run build && npm run test:e2e    # Playwright at 360px against a production build on mock providers
@@ -111,10 +120,11 @@ prisma/
 src/
   app/                   routes: pages, loading skeletons, API route handlers, manifest
   components/            UI components (client components only where needed)
-  lib/                   shared, framework-free helpers: money, phone, i18n, env, crypto, slugs
+  lib/                   shared, framework-free helpers: money, pricing, margin input, share messages, phone, i18n, env
   server/                server-only domain code
     auth/                OTP, sessions, RBAC guards, account lifecycle
-      catalogue/           products, variants, photos, delivery rates
+    catalogue/           products, variants, photos, delivery rates; reseller catalogue search and boost ranking
+    storefront/          reseller store management, buyer-facing store and product pages, share picture
     images/              upload size limit, type sniffing, resizing to WebP
     money/, ledger/      fee split, pay-on-delivery rules, balances (grows in M3–M5)
     providers/sms/       SMS interface + mock, Termii (SMS and WhatsApp), Africa's Talking
@@ -154,7 +164,10 @@ Each provider has a mock, so the app always runs with no real keys.
 - The database rejects unbalanced or edited ledger entries and inconsistent order arithmetic (see `db_guards`).
 - NDPA: consent is recorded with the notice version; account deletion removes personal data and keeps
   anonymised financial records (DECISIONS D10). The service worker caches only public pages (home,
-  storefronts, legal), never dashboards or account pages, and clears its page cache on sign-out.
+  storefronts, product pages, legal), never dashboards or account pages, and clears its page cache on sign-out.
+- Buyer pages and share pictures show only the selling price: never the supplier's price, the reseller's
+  margin or the platform fee, and never the supplier. Store actions take the store from the session, so one
+  reseller can't touch another's products (404).
 - `support@campusplug.ng` and `privacy@campusplug.ng` in `src/lib/legal.ts` are placeholders. Replace them,
   and have a lawyer review the privacy notice before launch.
 

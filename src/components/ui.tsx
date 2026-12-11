@@ -31,8 +31,24 @@ export function LinkButton({
   return <Link className={cx(base, variants[variant], block && "w-full", className)} {...props} />;
 }
 
-export function Card({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cx("rounded-2xl bg-white p-4 shadow-sm ring-1 ring-stone-200", className)} {...props} />;
+/**
+ * A white, padded, ringed panel. A background, padding or ring colour in `className` replaces the
+ * default one: both classes in one attribute would leave the winner to the stylesheet's order.
+ */
+export function Card({ className = "", ...props }: ComponentProps<"div">) {
+  const overrides = (pattern: RegExp) => className.split(/\s+/).some((c) => pattern.test(c));
+  return (
+    <div
+      className={cx(
+        "rounded-2xl shadow-sm ring-1",
+        !overrides(/^bg-/) && "bg-white",
+        !overrides(/^p-/) && "p-4",
+        !overrides(/^ring-(?!\d+$)/) && "ring-stone-200",
+        className,
+      )}
+      {...props}
+    />
+  );
 }
 
 export function Field({

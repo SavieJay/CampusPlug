@@ -1,8 +1,8 @@
-import { applyBps, koboFromDb } from "@/lib/money";
+import { koboFromDb } from "@/lib/money";
+import { optionBaseKobo, sellingPriceRange, unitMarginKobo, unitTakeHomeKobo } from "@/lib/pricing";
 import type { DbLike } from "@/server/db";
 import { userBalanceKobo } from "@/server/ledger/balances";
 import { listSupplierProducts } from "@/server/catalogue/products";
-import { unitSellingPriceKobo } from "@/server/money/pricing";
 
 /** Orders a supplier still has to act on. */
 const SUPPLIER_TODO = ["PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED"] as const;
@@ -43,6 +43,9 @@ export async function supplierOverview(db: DbLike, userId: string) {
   };
 }
 
+/** Why a product in a reseller's store isn't on sale right now, if it isn't. */
+export type StoreItemState = "live" | "sold_out" | "paused" | "removed";
+
 export async function resellerOverview(db: DbLike, userId: string) {
   const profile = await db.resellerProfile.findUnique({
     where: { userId },
@@ -56,16 +59,35 @@ export async function resellerOverview(db: DbLike, userId: string) {
           id: true,
           slug: true,
           name: true,
+          tagline: true,
           isPaused: true,
+          campusId: true,
+          campus: { select: { shortName: true } },
           items: {
             where: { isActive: true },
-            orderBy: { position: "asc" },
+            orderBy: [{ position: "asc" }, { createdAt: "desc" }],
             select: {
               id: true,
               code: true,
               marginType: true,
               marginValue: true,
-              product: { select: { title: true, basePriceKobo: true, status: true, images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true } } } },
+              product: {
+                select: {
+                  id: true,
+                  title: true,
+                  basePriceKobo: true,
+                  status: true,
+                  supplier: {
+                    select: {
+                      isPaused: true,
+                      user: { select: { status: true } },
+                      deliveryRates: { where: { isActive: true }, select: { campusId: true } },
+                    },
+                  },
+                  images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true } },
+                  variants: { where: { isActive: true }, select: { priceOverrideKobo: true, stock: true } },
+                },
+              },
             },
           },
         },
@@ -88,19 +110,36 @@ export async function resellerOverview(db: DbLike, userId: string) {
     platformFeeBps: config.platformFeeBps,
     store: store && {
       ...store,
+      campus: store.campus?.shortName ?? null,
       items: store.items.map((i) => {
+        const p = i.product;
         const margin = { type: i.marginType, value: i.marginValue };
-        const price = unitSellingPriceKobo(i.product.basePriceKobo, margin);
-        const marginKobo = price - i.product.basePriceKobo;
+        const inStock = p.variants.filter((v) => v.stock > 0);
+        const bases = (inStock.length > 0 ? inStock : p.variants).map((v) => optionBaseKobo(p.basePriceKobo, v.priceOverrideKobo));
+        const range = sellingPriceRange(bases.length > 0 ? bases : [p.basePriceKobo], margin);
+        // Take-home shown for the cheapest option; FIXED profit is the same on every option.
+        const cheapest = Math.min(...(bases.length > 0 ? bases : [p.basePriceKobo]));
+        const state: StoreItemState =
+          p.status === "REMOVED"
+            ? "removed"
+            : p.status !== "ACTIVE" || p.supplier.isPaused || p.supplier.user.status !== "ACTIVE"
+              ? "paused"
+              : inStock.length === 0
+                ? "sold_out"
+                : "live";
         return {
           id: i.id,
           code: i.code,
-          title: i.product.title,
-          imageUrl: i.product.images[0] ? (i.product.images[0].thumbUrl ?? i.product.images[0].url) : null,
-          sellingPriceKobo: price,
+          productId: p.id,
+          title: p.title,
+          imageUrl: p.images[0] ? (p.images[0].thumbUrl ?? p.images[0].url) : null,
+          sellingPriceKobo: range.minKobo,
+          priceVaries: range.minKobo !== range.maxKobo,
           /** What the reseller keeps per unit after the platform's cut of the margin. */
-          profitKobo: marginKobo - applyBps(marginKobo, config.platformFeeBps),
-          available: i.product.status === "ACTIVE",
+          profitKobo: unitTakeHomeKobo(unitMarginKobo(cheapest, margin), config.platformFeeBps),
+          /** Whether the supplier delivers to the store's campus (so a share can say "delivered on X campus"). */
+          deliversToStoreCampus: p.supplier.deliveryRates.some((r) => r.campusId === store.campusId),
+          state,
         };
       }),
     },
@@ -125,43 +164,4 @@ export async function adminOverview(db: DbLike) {
     }),
   ]);
   return { users, suppliers, resellers, activeProducts, openReports, openDisputes, campuses };
-}
-
-export async function publicStorefront(db: DbLike, slug: string) {
-  const store = await db.storefront.findUnique({
-    where: { slug },
-    select: {
-      name: true,
-      tagline: true,
-      isPaused: true,
-      pauseMessage: true,
-      campus: { select: { shortName: true } },
-      reseller: { select: { user: { select: { status: true } } } },
-      items: {
-        where: { isActive: true, product: { status: "ACTIVE", supplier: { isPaused: false } } },
-        orderBy: { position: "asc" },
-        select: {
-          code: true,
-          marginType: true,
-          marginValue: true,
-          product: { select: { title: true, basePriceKobo: true, images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true, alt: true } } } },
-        },
-      },
-    },
-  });
-  if (!store || store.reseller.user.status !== "ACTIVE") return null;
-  return {
-    name: store.name,
-    tagline: store.tagline,
-    isPaused: store.isPaused,
-    pauseMessage: store.pauseMessage,
-    campus: store.campus?.shortName ?? null,
-    // The buyer sees only the selling price, never the base price or margin split.
-    items: store.items.map((i) => ({
-      code: i.code,
-      title: i.product.title,
-      image: i.product.images[0] ? { url: i.product.images[0].thumbUrl ?? i.product.images[0].url, alt: i.product.images[0].alt } : null,
-      priceKobo: unitSellingPriceKobo(i.product.basePriceKobo, { type: i.marginType, value: i.marginValue }),
-    })),
-  };
 }

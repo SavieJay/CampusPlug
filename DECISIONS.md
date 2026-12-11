@@ -211,3 +211,68 @@ percentages is gone too). The one remaining ceiling is the platform's maximum or
 (`checkResellerMargin` in `src/server/money/pricing.ts`). That cap keeps amounts inside the database's integer range
 and limits fraud exposure; admins can raise it. Suppliers' product form now explains that resellers add their own
 profit on top and that the supplier always gets their own price in full.
+
+## Milestone 3: Reseller side
+
+### D33. Buyer pages read the database on every request (for now)
+D1 planned `"use cache"` with tags for public catalogue data. Milestone 3 does not use it yet: storefronts and
+product pages show stock and selling prices that change with every supplier edit, reseller reprice and (from M4)
+order, and tagging every one of those mutation sites is easy to get wrong. The pages are small indexed queries
+behind `loading.tsx` skeletons. Revisit in M7 (Lighthouse) with tags on store and product, if measurements call for it.
+
+### D34. Store items
+Adding a product that's already in the store updates its profit. Removing one is a soft delete (`isActive=false`),
+because orders will point at the row and because adding it back restores the same share code, so links already
+sent work again. New and re-added products go to the top; resellers move them up and down. A store lists up to
+200 products. The store link (slug) can't be changed after onboarding: it has already been shared. Every store
+action takes the store from the session; another store's item id returns 404 (as D30).
+
+### D35. A read-only product page arrives in M3
+PLAN put the product page in M4. A share link needs somewhere to land, so `/s/<store>/p/<code>` ships now with
+photos, options, price, "Only N left" (at 3 or fewer), and delivery options for the store's campus, plus a note
+that ordering opens soon. M4 adds the variant picker and checkout to the same page. A product the reseller removed,
+or the supplier paused or deleted, shows "no longer available" and links to the store; a code used with another
+store's slug is a 404.
+
+### D36. What resellers see in the catalogue
+Live products with at least one active option in stock, from suppliers who aren't paused or deleted. The campus
+filter means "the supplier delivers there" (an active delivery rate); it defaults to the store's campus, and
+"Any campus" lifts it. Search splits the query into up to 5 words and every word must appear (case-insensitive) in
+the title, description, category name or supplier name; `%` and `_` are dropped rather than used as wildcards. It's
+`ILIKE` without a trigram index, which is fine at today's catalogue size (index in M7 if needed). Sorts: newest,
+supplier price low to high and high to low. 20 per page.
+
+### D37. How promoted products are picked (implements D22)
+Running boosts (status ACTIVE, `startsAt ≤ now < endsAt`) on products that match the current filters and search are
+the candidates (up to 100, by id). Each page shows `boostSlotsPerPage` of them first, starting at an offset that
+moves with the page number and with the hour, so every boosted product gets turns across pages and through the day,
+and a page doesn't reshuffle on every refresh. A promoted product isn't repeated in the normal list on the same
+page. Setting `boostSlotsPerPage` to 0 switches promotion off. The demo seed adds one running boost (the reading
+lamp) without a payment, so "Promoted" can be seen before boost purchases exist (M4/M5).
+
+### D38. Margin calculator
+Profit in naira or percent (up to 2 decimals). The starting suggestion is about 15%, rounded so the price ends in
+₦50; quick picks offer prices at about 10, 15, 20 and 30%. The breakdown shows buyer pays, supplier gets, your
+profit, the 10% fee and "you keep per sale", per option when options are priced differently. The client and the
+server use the same functions (`src/lib/margin.ts`, `src/lib/pricing.ts`); the server re-checks the only limit, the
+maximum order total (D32), and names the option that would pass it.
+
+### D39. Share picture
+`/s/<store>/p/<code>/card` is a 1080px square JPEG under 100 KB: photo, product name, price, "Pay on delivery",
+"Delivered on X" and a footer with the store name and link. It's drawn with `next/og` and re-encoded with sharp,
+stepping down size (to 540px) and quality until it fits. Text is limited to characters the bundled font has, so
+rendering never fetches fonts or emoji from the internet: Yoruba and Igbo letters keep the accents that compose
+into one character, Hausa hooked letters become their plain forms, emoji are dropped and ₦ is drawn as a shape.
+Cached by ETag, 5 minutes of HTTP cache, and an in-memory LRU of 64; a new price, title or photo makes a new card.
+Cover photos are read from storage or the seed folder, or fetched over https with a 5 s timeout and a 3 MB cap.
+The service worker doesn't cache cards (prices change).
+
+### D40. What buyers are told
+Only selling prices: never the supplier's price, the reseller's margin, the fee, or the supplier's name. Sold-out
+products sit at the end of the storefront. A store whose reseller account isn't active is a 404. "Delivered on X
+campus" (page, WhatsApp message, picture) is only said when the supplier delivers to the store's campus.
+
+### D41. `Card` and `ProductPhoto` take overrides
+Both joined their default classes with the caller's, so `p-0`, `bg-brand-50` or `rounded-none` could lose to the
+default depending on stylesheet order (the dashboard's green tile was white). A background, padding, ring colour
+or rounding passed in now replaces the default instead of competing with it.

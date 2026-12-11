@@ -1,6 +1,6 @@
 # CampusPlug: plan, architecture and data model
 
-Status: **reviewed** on 9 Dec 2026, updated 10 Dec 2026. Fees, delivery and pay-on-delivery follow the owner's
+Status: **reviewed** on 9 Dec 2026, updated 11 Dec 2026 (Milestone 3 done). Fees, delivery and pay-on-delivery follow the owner's
 decisions (DECISIONS D19–D23, D31–D32). The authoritative data model is [`prisma/schema.prisma`](../prisma/schema.prisma) plus the
 hand-written guards in the migrations. Decisions and their reasons are logged in [`DECISIONS.md`](../DECISIONS.md).
 
@@ -17,7 +17,9 @@ PostgreSQL through Prisma. A background worker (same codebase, separate process)
   src/app/            routes: public storefronts, checkout, dashboards, API
   src/server/         domain services (pure TS, unit-tested, no React)
     auth/             phone OTP, sessions, RBAC guards
-    catalogue/        products, variants, images, delivery rates      (M2–M3)
+    catalogue/        products, variants, images, delivery rates,
+                      reseller catalogue search + boost ranking       (M2–M3)
+    storefront/       reseller stores, buyer pages, share picture     (M3)
     money/            kobo maths, pricing, fee split, pay on delivery
     ledger/           double-entry postings                           (M4)
     orders/           state machine, delivery codes                   (M4–M5)
@@ -186,8 +188,8 @@ Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS 
 |---|---|---|---|
 | 1 | **Foundation** ✅ | Repo, schema + migrations + DB guards, seed, phone-OTP auth, roles + onboarding with NDPA consent, account deletion, dashboard shells, PWA, i18n, README, DECISIONS, CI | Done |
 | 2 | **Supplier side** ✅ | Product CRUD, variants & stock, pay-on-delivery toggle, client-side WebP compression + server validation/resizing, storage provider (local + S3-compatible), delivery rate settings | Done |
-| 3 | **Reseller side** | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator (any profit, take-home after the 10% fee), "My store", storefront, WhatsApp share, image card | Pricing and ranking tests; share card under 100 KB |
-| 4 | **Checkout & payments** | Product page + variant picker, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Fee split, kobo rounding, ledger balance, webhook replay, wrong-amount tests; Playwright checkout on mocks |
+| 3 | **Reseller side** ✅ | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator (any profit, take-home after the 10% fee), "My store", storefront, WhatsApp share, image card. Also a read-only buyer product page per share link (pulled forward from M4, D35) | Done |
+| 4 | **Checkout & payments** | Variant picker and "Order" on the product page, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Fee split, kobo rounding, ledger balance, webhook replay, wrong-amount tests; Playwright checkout on mocks |
 | 5 | **Fulfilment & payouts** | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | State-machine tests; **end-to-end Playwright test of the definition of done** |
 | 6 | **Trust & admin** | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Refund ledger tests; admin authorization tests |
 | 7 | **Polish** | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Lighthouse report committed; security checklist in README |

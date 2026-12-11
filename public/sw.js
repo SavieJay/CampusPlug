@@ -3,11 +3,11 @@
  * - Precaches the offline page and icons.
  * - Static build assets (/_next/static) are immutable: cache-first.
  * - Images: stale-while-revalidate, capped, so catalogues load from the phone on repeat visits.
- * - Pages: network-first. Only public pages (home, storefronts, legal) are cached for offline
+ * - Pages: network-first. Only public pages (home, storefronts, product pages, legal) are cached for offline
  *   reading; signed-in pages are never stored on the device, for privacy on shared phones.
- * - API calls and React Server Component requests always go to the network.
+ * - API calls, React Server Component requests and share cards (prices change) always go to the network.
  */
-const VERSION = "v1";
+const VERSION = "v2";
 const STATIC_CACHE = `cp-static-${VERSION}`;
 const IMAGE_CACHE = `cp-images-${VERSION}`;
 const PAGE_CACHE = `cp-pages-${VERSION}`;
@@ -15,7 +15,8 @@ const PRECACHE = ["/offline", "/icons/icon-192.png", "/icons/icon-512.png"];
 const MAX_IMAGES = 120;
 const MAX_PAGES = 30;
 const NETWORK_TIMEOUT_MS = 5000;
-const PUBLIC_PAGE = /^\/($|s\/[a-z0-9-]+\/?$|privacy$|prohibited-items$)/;
+const PUBLIC_PAGE = /^\/($|s\/[a-z0-9-]+(\/p\/[A-Z0-9]+)?\/?$|privacy$|prohibited-items$)/;
+const SHARE_CARD = /^\/s\/[a-z0-9-]+\/p\/[A-Z0-9]+\/card$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -91,6 +92,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
   if (request.headers.get("RSC") || url.searchParams.has("_rsc")) return;
+  if (SHARE_CARD.test(url.pathname)) return;
 
   if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(cacheFirst(request));

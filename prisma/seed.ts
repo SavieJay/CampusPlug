@@ -8,7 +8,7 @@ import "dotenv/config";
 import { PRIVACY_NOTICE_VERSION } from "../src/lib/legal";
 import { createDbClient, type Db } from "../src/server/db";
 import { ensureDefaultDeliveryRates } from "../src/server/catalogue/delivery-rates";
-import { BOOST_PLANS, CAMPUSES, CATEGORIES, DEMO_PRODUCTS, DEMO_STORE_ITEMS, DEMO_USERS, ZONES } from "./seed-data";
+import { BOOST_PLANS, CAMPUSES, CATEGORIES, DEMO_BOOSTS, DEMO_PRODUCTS, DEMO_STORE_ITEMS, DEMO_USERS, ZONES } from "./seed-data";
 
 export async function seedReference(db: Db) {
   await db.platformConfig.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
@@ -128,6 +128,29 @@ export async function seedDemo(db: Db) {
       },
     });
     products.set(p.slug, created.id);
+  }
+
+  // Demo boosts (no payment behind them: boost purchases arrive in Milestone 4). A new one is started only
+  // when the product has no boost running, so re-seeding within the week changes nothing.
+  const now = new Date();
+  for (const [slug, planName] of DEMO_BOOSTS) {
+    const productId = products.get(slug)!;
+    const running = await db.productBoost.findFirst({ where: { productId, status: "ACTIVE", endsAt: { gt: now } }, select: { id: true } });
+    if (running) continue;
+    const plan = await db.boostPlan.findFirstOrThrow({ where: { name: planName } });
+    const product = await db.product.findUniqueOrThrow({ where: { id: productId }, select: { supplierId: true } });
+    await db.productBoost.create({
+      data: {
+        productId,
+        supplierId: product.supplierId,
+        planId: plan.id,
+        priceKobo: plan.priceKobo,
+        durationHours: plan.durationHours,
+        status: "ACTIVE",
+        startsAt: now,
+        endsAt: new Date(now.getTime() + plan.durationHours * 3_600_000),
+      },
+    });
   }
 
   const r = DEMO_USERS.reseller;
