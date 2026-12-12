@@ -12,7 +12,7 @@ const variants: Record<Variant, string> = {
   secondary: "bg-white text-stone-900 ring-1 ring-stone-300 hover:bg-stone-100 disabled:text-stone-400",
   ghost: "text-brand-700 hover:bg-brand-50 disabled:text-stone-400",
   danger: "bg-red-700 text-white hover:bg-red-800 disabled:bg-red-700/50",
-  whatsapp: "bg-[#1f8f4e] text-white hover:bg-[#187a42]",
+  whatsapp: "bg-[#187a42] text-white hover:bg-[#146a39]",
 };
 
 const base =
@@ -31,8 +31,24 @@ export function LinkButton({
   return <Link className={cx(base, variants[variant], block && "w-full", className)} {...props} />;
 }
 
-export function Card({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cx("rounded-2xl bg-white p-4 shadow-sm ring-1 ring-stone-200", className)} {...props} />;
+/**
+ * A white, padded, ringed panel. A background, padding or ring colour in `className` replaces the
+ * default one: both classes in one attribute would leave the winner to the stylesheet's order.
+ */
+export function Card({ className = "", ...props }: ComponentProps<"div">) {
+  const overrides = (pattern: RegExp) => className.split(/\s+/).some((c) => pattern.test(c));
+  return (
+    <div
+      className={cx(
+        "rounded-2xl shadow-sm ring-1",
+        !overrides(/^bg-/) && "bg-white",
+        !overrides(/^p-/) && "p-4",
+        !overrides(/^ring-(?!\d+$)/) && "ring-stone-200",
+        className,
+      )}
+      {...props}
+    />
+  );
 }
 
 export function Field({
@@ -72,6 +88,10 @@ const inputBase =
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={cx(inputBase, className)} {...props} />;
+}
+
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
+  return <textarea className={cx(inputBase, "py-2", className)} {...props} />;
 }
 
 export function Select({ className, ...props }: ComponentProps<"select">) {

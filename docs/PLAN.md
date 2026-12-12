@@ -1,6 +1,6 @@
 # CampusPlug: plan, architecture and data model
 
-Status: **reviewed** on 9 Dec 2026, updated 10 Dec 2026. Fees, delivery and pay-on-delivery follow the owner's
+Status: **reviewed** on 9 Dec 2026, updated 11 Dec 2026 (Milestone 3 done). Fees, delivery and pay-on-delivery follow the owner's
 decisions (DECISIONS D19–D23, D31–D32). The authoritative data model is [`prisma/schema.prisma`](../prisma/schema.prisma) plus the
 hand-written guards in the migrations. Decisions and their reasons are logged in [`DECISIONS.md`](../DECISIONS.md).
 
@@ -17,14 +17,17 @@ PostgreSQL through Prisma. A background worker (same codebase, separate process)
   src/app/            routes: public storefronts, checkout, dashboards, API
   src/server/         domain services (pure TS, unit-tested, no React)
     auth/             phone OTP, sessions, RBAC guards
-    catalogue/        products, variants, images, delivery rates, catalogue (M2–M3)
-    reseller/         store items, profit settings, store details     (M3)
-    storefront/       public store and product pages (selling prices only) (M3)
-    share/            share card image (next/og + sharp, JPEG ≤100 KB) (M3)
+    catalogue/        products, variants, images, delivery rates,
+                      reseller catalogue search + boost ranking       (M2–M3)
+    storefront/       reseller stores, buyer pages, share picture     (M3)
     money/            kobo maths, pricing, fee split, pay on delivery
     ledger/           double-entry postings                           (M4)
-    orders/           state machine, delivery codes                   (M4–M5)
-    payouts/          balances, transfer requests                     (M5)
+    orders/           checkout, tracking, notifications;
+                      state machine, delivery codes                   (M4–M5)
+    payments/         settle verified payments, webhooks, reconcile   (M4)
+    boosts/           boost purchases and expiry                      (M4)
+    jobs/             scheduled jobs run by the worker or cron call   (M4)
+    payouts/          bank accounts, withdrawals, transfer tracking   (M5)
     providers/        interfaces + mock/real implementations
        sms/      mock · Termii (SMS + WhatsApp) · Africa's Talking
        payments/ mock · OPay · Paystack                               (M4)
@@ -109,7 +112,9 @@ Supplier base ₦1,500 · reseller margin ₦300 · campus delivery ₦200 (set 
 | Payout requested | `RESELLER_BALANCE` 270 | `PAYOUTS_IN_TRANSIT` 270 |
 | Transfer succeeded | `PAYOUTS_IN_TRANSIT` 270 | `BUYER_PAYMENTS` 270 |
 | Transfer failed | `PAYOUTS_IN_TRANSIT` 270 | `RESELLER_BALANCE` 270 (back to available) |
-| Full refund | `ESCROW` 2,000 | `REFUNDS` 2,000, then `REFUNDS` → `BUYER_PAYMENTS` when sent |
+| Full refund | `ESCROW` 2,000 | `REFUNDS` 2,000 |
+| Partial refund of ₦500 after a dispute (D59) | `ESCROW` 2,000 | `SUPPLIER_BALANCE` 1,200 · `RESELLER_BALANCE` 270 · `PLATFORM_REVENUE` 30 · `REFUNDS` 500 |
+| Refund sent to the buyer (D60) | `REFUNDS` 500 | `BUYER_PAYMENTS` 500 |
 | Gateway fee | `GATEWAY_FEES` | `BUYER_PAYMENTS` |
 
 ### Worked example: pay on delivery (D21)
@@ -157,8 +162,10 @@ writing before launch.
 - Webhooks are verified with each provider's signature scheme, stored once per event, and confirmed with a
   status query to the provider before any money moves. A reconciliation job
   re-queries pending payments.
-- **Edge cases handled explicitly:** underpayment (order stays unpaid, money refunded), overpayment (order paid,
-  excess refunded), transfer after the account expired (refunded unless the order can still be filled).
+- **Edge cases handled explicitly (D46):** underpayment (order cancelled, money refunded), overpayment (order paid,
+  excess refunded), transfer after the account expired (refunded unless the order can still be filled), more money
+  on a payment already settled (refunded). Refunds are recorded at once and sent to an account the buyer gives on the
+  tracking page (D60).
 
 ## 5. Order lifecycle
 
@@ -170,16 +177,19 @@ pending_payment ─► paid_escrow ─► supplier_accepted ─► packed ─┬
  (unpaid, timeout)  (supplier declines / times out)                                        └─► refunded
 ```
 
-- Pay-on-delivery orders skip `pending_payment` and `paid_escrow`: they start at `supplier_accepted` once the
-  supplier accepts, and settle through the supplier's balance on completion.
+- Pay-on-delivery orders skip `pending_payment` and `paid_escrow`: they start at `placed` and move to
+  `supplier_accepted` once the supplier accepts (D45), and settle through the supplier's balance on completion.
 - **The supplier arranges every delivery** (D20): drop-off at a pickup point, delivery to the buyer's hostel or
   department (by the supplier or a runner they assign), or a supplier-arranged delivery to another campus with
   a tracking note.
 - **Delivery code.** The buyer gets a 6-digit code by SMS. At handover they read it out and the supplier or runner
   enters it: that records `delivered` *and* the buyer's confirmation, so the order completes straight away.
 - **No code at handover:** the order sits in `delivered`. The buyer confirms on the tracking page or opens a
-  dispute within 48 h; otherwise it auto-completes.
+  dispute within 48 h; otherwise it auto-completes. A dispute is decided by an admin: release, partial refund
+  (from the supplier's share first) or full refund; the buyer can also withdraw it (D59).
 - Unpaid orders are cancelled when the virtual account expires and their reserved stock is restored.
+- A paid order the supplier doesn't accept within 24 h is refunded; a pay-on-delivery one is cancelled (D53).
+  The full table of actions, statuses and who may take each is `src/lib/order-flow.ts` (D51).
 
 ## 6. Milestones
 
@@ -189,11 +199,11 @@ Each milestone ends with: tests green, typecheck + lint clean, README/DECISIONS 
 |---|---|---|---|
 | 1 | **Foundation** ✅ | Repo, schema + migrations + DB guards, seed, phone-OTP auth, roles + onboarding with NDPA consent, account deletion, dashboard shells, PWA, i18n, README, DECISIONS, CI | Done |
 | 2 | **Supplier side** ✅ | Product CRUD, variants & stock, pay-on-delivery toggle, client-side WebP compression + server validation/resizing, storage provider (local + S3-compatible), delivery rate settings | Done |
-| 3 | **Reseller side** ✅ | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator (any profit, take-home after the 10% fee), "My store", storefront, WhatsApp share, image card | Done |
-| 4 | **Checkout & payments** | Product page + variant picker, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Fee split, kobo rounding, ledger balance, webhook replay, wrong-amount tests; Playwright checkout on mocks |
-| 5 | **Fulfilment & payouts** | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | State-machine tests; **end-to-end Playwright test of the definition of done** |
-| 6 | **Trust & admin** | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Refund ledger tests; admin authorization tests |
-| 7 | **Polish** | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Lighthouse report committed; security checklist in README |
+| 3 | **Reseller side** ✅ | Catalogue with filters and search (boosted products first, marked "Promoted"), margin calculator (any profit, take-home after the 10% fee), "My store", storefront, WhatsApp share, image card. Also a read-only buyer product page per share link (pulled forward from M4, D35) | Done |
+| 4 | **Checkout & payments** ✅ | Variant picker and "Order" on the product page, checkout with phone OTP, campus location and the supplier's delivery options, OPay dynamic virtual accounts (with Paystack and mock behind one interface), pay on delivery, webhooks, ledger postings, tracking page, reconciliation, boost purchases | Done (D42–D50) |
+| 5 | **Fulfilment & payouts** ✅ | Supplier order workflow, runner assignment, delivery codes, buyer confirmation, auto-complete, pay-on-delivery settlement, payouts with name enquiry, boost from balance, notifications | Done (D51–D58) |
+| 6 | **Trust & admin** ✅ | Ratings, disputes with full/partial refunds, reports + moderation, admin dashboard (verification, campuses, fees, boost plans, GMV, payouts), badges, store pause | Done (D59–D66) |
+| 7 | **Polish** ✅ | Pidgin strings, offline catalogue cache, Lighthouse mobile ≥ 90, accessibility, security review, deployment notes | Done (D67–D72): report in `docs/lighthouse/`, security checklist in README |
 
 ## 7. Open questions
 

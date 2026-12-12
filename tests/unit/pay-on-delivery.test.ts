@@ -15,6 +15,8 @@ const base = {
   orderTotalKobo: 800_000,
   itemsMarginKobo: 50_000,
   buyerCompletedOrders: 0,
+  buyerOpenPodOrders: 0,
+  supplierVerified: true,
   supplierBalanceKobo: 0,
   supplierOpenPodMarginKobo: 0,
 };
@@ -48,6 +50,20 @@ describe("pay on delivery rules", () => {
     ).toEqual({ ok: false, reason: "supplier_debt_limit" });
     // A positive balance covers the margin.
     expect(checkPayOnDelivery({ ...base, supplierBalanceKobo: 5_000_000, itemsMarginKobo: 4_000_000, orderTotalKobo: 900_000 })).toEqual({ ok: true });
+  });
+
+  it("an unverified supplier can't owe anything: their earnings must cover the margin (D71)", () => {
+    expect(checkPayOnDelivery({ ...base, supplierVerified: false })).toEqual({ ok: false, reason: "supplier_debt_limit" });
+    expect(checkPayOnDelivery({ ...base, supplierVerified: false, supplierBalanceKobo: 100_000, supplierOpenPodMarginKobo: 50_000 })).toEqual({ ok: true });
+    expect(checkPayOnDelivery({ ...base, supplierVerified: false, supplierBalanceKobo: 100_000, supplierOpenPodMarginKobo: 50_001 })).toEqual({
+      ok: false,
+      reason: "supplier_debt_limit",
+    });
+  });
+
+  it("a buyer can have at most 3 pay-on-delivery orders open", () => {
+    expect(checkPayOnDelivery({ ...base, buyerOpenPodOrders: 2 })).toEqual({ ok: true });
+    expect(checkPayOnDelivery({ ...base, buyerOpenPodOrders: 3 })).toEqual({ ok: false, reason: "buyer_open_orders" });
   });
 
   it("settlement moves the margin from the supplier to the reseller and platform", () => {

@@ -1,5 +1,6 @@
 /**
- * Idempotent seed. Safe to run repeatedly: everything is upserted by a natural key.
+ * Idempotent seed. Safe to run on every release: it only adds what's missing, and never undoes what admins changed
+ * in the app (campus names, hostels and pickup points, boost plans, settings: D66).
  *   npm run db:seed
  * Reference data (campuses, hostels, pickup points, zones, categories, platform config) is always
  * seeded. Demo users and products are seeded outside production, or when SEED_DEMO_DATA=true.
@@ -8,14 +9,14 @@ import "dotenv/config";
 import { PRIVACY_NOTICE_VERSION } from "../src/lib/legal";
 import { createDbClient, type Db } from "../src/server/db";
 import { ensureDefaultDeliveryRates } from "../src/server/catalogue/delivery-rates";
-import { BOOST_PLANS, CAMPUSES, CATEGORIES, DEMO_PRODUCTS, DEMO_STORE_ITEMS, DEMO_USERS, ZONES } from "./seed-data";
+import { BOOST_PLANS, CAMPUSES, CATEGORIES, DEMO_BOOSTS, DEMO_PRODUCTS, DEMO_STORE_ITEMS, DEMO_USERS, ZONES } from "./seed-data";
 
 export async function seedReference(db: Db) {
   await db.platformConfig.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
 
-  for (const [i, plan] of BOOST_PLANS.entries()) {
-    const existing = await db.boostPlan.findFirst({ where: { name: plan.name }, select: { id: true } });
-    if (!existing) await db.boostPlan.create({ data: { ...plan, sortOrder: i } });
+  // Starter plans only for a fresh database: after that, plans are the admins' (renamed ones aren't re-added).
+  if ((await db.boostPlan.count()) === 0) {
+    for (const [i, plan] of BOOST_PLANS.entries()) await db.boostPlan.create({ data: { ...plan, sortOrder: i } });
   }
 
   for (const [i, c] of CATEGORIES.entries()) {
@@ -29,7 +30,7 @@ export async function seedReference(db: Db) {
   for (const c of CAMPUSES) {
     const campus = await db.campus.upsert({
       where: { slug: c.slug },
-      update: { name: c.name, shortName: c.shortName, city: c.city, state: c.state },
+      update: {},
       create: { slug: c.slug, name: c.name, shortName: c.shortName, city: c.city, state: c.state },
     });
     const zones = [];
@@ -42,14 +43,17 @@ export async function seedReference(db: Db) {
         }),
       );
     }
-    for (const [i, name] of c.hostels.entries()) {
+    // Sample places only for a campus that has none yet: admins correct the lists in the app (D11), and a renamed or
+    // switched-off place must not come back.
+    const [hostels, pickupPoints] = await Promise.all([db.hostel.count({ where: { campusId: campus.id } }), db.pickupPoint.count({ where: { campusId: campus.id } })]);
+    for (const [i, name] of (hostels === 0 ? c.hostels : []).entries()) {
       await db.hostel.upsert({
         where: { campusId_name: { campusId: campus.id, name } },
         update: {},
         create: { campusId: campus.id, name, zoneId: zones[i % zones.length].id },
       });
     }
-    for (const p of c.pickupPoints) {
+    for (const p of pickupPoints === 0 ? c.pickupPoints : []) {
       await db.pickupPoint.upsert({
         where: { campusId_name: { campusId: campus.id, name: p.name } },
         update: {},
@@ -108,6 +112,10 @@ export async function seedDemo(db: Db) {
     const existing = await db.product.findUnique({ where: { supplierId_slug: { supplierId, slug: p.slug } } });
     if (existing) {
       products.set(p.slug, existing.id);
+      // Re-seeding tops demo stock back up (orders placed while trying the app, or by e2e runs, use it up).
+      for (const [label, , stock] of p.variants) {
+        await db.productVariant.updateMany({ where: { productId: existing.id, label, stock: { lt: stock } }, data: { stock } });
+      }
       continue;
     }
     const created = await db.product.create({
@@ -130,6 +138,29 @@ export async function seedDemo(db: Db) {
     products.set(p.slug, created.id);
   }
 
+  // Demo boosts (no payment behind them: boost purchases arrive in Milestone 4). A new one is started only
+  // when the product has no boost running, so re-seeding within the week changes nothing.
+  const now = new Date();
+  for (const [slug, planName] of DEMO_BOOSTS) {
+    const productId = products.get(slug)!;
+    const running = await db.productBoost.findFirst({ where: { productId, status: "ACTIVE", endsAt: { gt: now } }, select: { id: true } });
+    if (running) continue;
+    const plan = await db.boostPlan.findFirstOrThrow({ where: { name: planName } });
+    const product = await db.product.findUniqueOrThrow({ where: { id: productId }, select: { supplierId: true } });
+    await db.productBoost.create({
+      data: {
+        productId,
+        supplierId: product.supplierId,
+        planId: plan.id,
+        priceKobo: plan.priceKobo,
+        durationHours: plan.durationHours,
+        status: "ACTIVE",
+        startsAt: now,
+        endsAt: new Date(now.getTime() + plan.durationHours * 3_600_000),
+      },
+    });
+  }
+
   const r = DEMO_USERS.reseller;
   const resellerUser = await upsertUser(r.phone, r.name, ["RESELLER"]);
   const reseller = await db.resellerProfile.upsert({
@@ -147,30 +178,6 @@ export async function seedDemo(db: Db) {
       where: { storefrontId_productId: { storefrontId: store.id, productId: products.get(slug)! } },
       update: {},
       create: { storefrontId: store.id, productId: products.get(slug)!, marginType, marginValue, code, position },
-    });
-  }
-
-  // One promoted product so the catalogue's "Promoted" slot has something to show (D22). Renewed on each seed.
-  const lampId = products.get("rechargeable-reading-lamp")!;
-  const now = new Date();
-  const activeBoost = await db.productBoost.findFirst({
-    where: { productId: lampId, status: "ACTIVE", startsAt: { lte: now }, endsAt: { gt: now } },
-    select: { id: true },
-  });
-  if (!activeBoost) {
-    const plan = await db.boostPlan.findFirstOrThrow({ where: { durationHours: 168 } });
-    const lamp = await db.product.findUniqueOrThrow({ where: { id: lampId }, select: { supplierId: true } });
-    await db.productBoost.create({
-      data: {
-        productId: lampId,
-        supplierId: lamp.supplierId,
-        planId: plan.id,
-        priceKobo: plan.priceKobo,
-        durationHours: plan.durationHours,
-        status: "ACTIVE",
-        startsAt: now,
-        endsAt: new Date(now.getTime() + plan.durationHours * 3_600_000),
-      },
     });
   }
 

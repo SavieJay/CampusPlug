@@ -17,7 +17,9 @@ export function ProductPhoto({
   priority?: boolean;
   className?: string;
 }) {
-  if (!src) return <div aria-hidden className={cx("shrink-0 rounded-lg bg-stone-200", className)} style={{ width: size, height: size }} />;
+  // A rounding in className replaces the default one (both in one attribute: the stylesheet picks).
+  const rounded = className?.split(/\s+/).some((c) => c.startsWith("rounded-")) ? null : "rounded-lg";
+  if (!src) return <div aria-hidden className={cx("shrink-0 bg-stone-200", rounded, className)} style={{ width: size, height: size }} />;
   return (
     // eslint-disable-next-line @next/next/no-img-element -- pre-sized WebP from our own pipeline
     <img
@@ -27,7 +29,7 @@ export function ProductPhoto({
       height={size}
       loading={priority ? "eager" : "lazy"}
       decoding="async"
-      className={cx("shrink-0 rounded-lg bg-stone-100 object-cover", className)}
+      className={cx("shrink-0 bg-stone-100 object-cover", rounded, className)}
     />
   );
 }

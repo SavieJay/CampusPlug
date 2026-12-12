@@ -3,19 +3,25 @@
  * - Precaches the offline page and icons.
  * - Static build assets (/_next/static) are immutable: cache-first.
  * - Images: stale-while-revalidate, capped, so catalogues load from the phone on repeat visits.
- * - Pages: network-first. Only public pages (home, storefronts, legal) are cached for offline
- *   reading; signed-in pages are never stored on the device, for privacy on shared phones.
- * - API calls and React Server Component requests always go to the network.
+ * - Pages: network-first. Public pages (home, storefronts, product pages, legal) are cached for offline reading.
+ * - The reseller catalogue (list and product pages) is cached the same way in its own cache, so resellers can
+ *   browse what they've already opened with no data (DECISIONS D67). It holds no buyer or account data, and
+ *   sign-out deletes it. Other signed-in pages are never stored on the device, for privacy on shared phones.
+ * - API calls, React Server Component requests and share cards (prices change) always go to the network.
  */
-const VERSION = "v1";
+const VERSION = "v3";
 const STATIC_CACHE = `cp-static-${VERSION}`;
 const IMAGE_CACHE = `cp-images-${VERSION}`;
 const PAGE_CACHE = `cp-pages-${VERSION}`;
+const CATALOGUE_CACHE = `cp-catalogue-${VERSION}`;
 const PRECACHE = ["/offline", "/icons/icon-192.png", "/icons/icon-512.png"];
 const MAX_IMAGES = 120;
 const MAX_PAGES = 30;
+const MAX_CATALOGUE_PAGES = 40;
 const NETWORK_TIMEOUT_MS = 5000;
-const PUBLIC_PAGE = /^\/($|s\/[a-z0-9-]+\/?$|privacy$|prohibited-items$)/;
+const PUBLIC_PAGE = /^\/($|s\/[a-z0-9-]+(\/p\/[A-Z0-9]+)?\/?$|privacy$|prohibited-items$)/;
+const CATALOGUE_PAGE = /^\/reseller\/catalogue(\/[a-z0-9]+)?\/?$/;
+const SHARE_CARD = /^\/s\/[a-z0-9-]+\/p\/[A-Z0-9]+\/card$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -37,7 +43,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   // Sent on sign-out so nothing personal lingers.
-  if (event.data === "clear-pages") event.waitUntil(caches.delete(PAGE_CACHE));
+  if (event.data === "clear-pages") event.waitUntil(Promise.all([caches.delete(PAGE_CACHE), caches.delete(CATALOGUE_CACHE)]));
 });
 
 async function trim(cacheName, max) {
@@ -66,20 +72,22 @@ async function staleWhileRevalidate(request) {
   return cached || network;
 }
 
-async function networkFirstPage(request, cacheable) {
+/** `store`: the cache to keep this page in (null: never stored), and how many pages that cache keeps. */
+async function networkFirstPage(request, store) {
   try {
     const response = await Promise.race([
       fetch(request),
       new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), NETWORK_TIMEOUT_MS)),
     ]);
-    if (cacheable && response.ok) {
-      const cache = await caches.open(PAGE_CACHE);
+    // Never keep a redirect (e.g. signed out → /login) under the page's address.
+    if (store && response.ok && !response.redirected) {
+      const cache = await caches.open(store.name);
       await cache.put(request, response.clone());
-      trim(PAGE_CACHE, MAX_PAGES);
+      trim(store.name, store.max);
     }
     return response;
   } catch {
-    const cached = cacheable ? await caches.match(request) : undefined;
+    const cached = store ? await caches.match(request, { cacheName: store.name }) : undefined;
     return cached || (await caches.match("/offline")) || Response.error();
   }
 }
@@ -91,12 +99,18 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
   if (request.headers.get("RSC") || url.searchParams.has("_rsc")) return;
+  if (SHARE_CARD.test(url.pathname)) return;
 
   if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(cacheFirst(request));
   } else if (request.destination === "image" || url.pathname.startsWith("/_next/image")) {
     event.respondWith(staleWhileRevalidate(request));
   } else if (request.mode === "navigate") {
-    event.respondWith(networkFirstPage(request, PUBLIC_PAGE.test(url.pathname)));
+    const store = PUBLIC_PAGE.test(url.pathname)
+      ? { name: PAGE_CACHE, max: MAX_PAGES }
+      : CATALOGUE_PAGE.test(url.pathname)
+        ? { name: CATALOGUE_CACHE, max: MAX_CATALOGUE_PAGES }
+        : null;
+    event.respondWith(networkFirstPage(request, store));
   }
 });

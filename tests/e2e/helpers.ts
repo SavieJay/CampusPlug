@@ -30,7 +30,17 @@ export async function signIn(page: Page, localPhone: string, next?: string) {
   await page.goto(next ? `/login?next=${encodeURIComponent(next)}` : "/login");
   await page.getByLabel(/phone number/i).fill(localPhone);
   await page.getByRole("button", { name: /send code/i }).click();
-  await expect(page.getByText(/we sent a code to/i)).toBeVisible();
+  // The demo accounts sign in in several specs: if the last code was under a minute ago, wait it out.
+  const sent = page.getByText(/we sent a code to/i);
+  const cooldown = page.getByText(/Too many codes requested\. Try again in \d+s/);
+  await expect(sent.or(cooldown)).toBeVisible();
+  if (await cooldown.isVisible()) {
+    const seconds = Number((await cooldown.textContent())!.match(/(\d+)s/)![1]);
+    expect(seconds, "only the resend cooldown is waited out").toBeLessThanOrEqual(60);
+    await page.waitForTimeout((seconds + 1) * 1000);
+    await page.getByRole("button", { name: /send code/i }).click();
+  }
+  await expect(sent).toBeVisible();
   const code = await readOtp(page.request, toE164(localPhone));
   await page.getByLabel(/6-digit code/i).fill(code);
   await page.getByRole("button", { name: /verify and continue/i }).click();
@@ -79,13 +89,12 @@ export async function cameraPhoto(): Promise<{ name: string; mimeType: string; b
   return { name: "IMG_20261209_101500.jpg", mimeType: "image/jpeg", buffer };
 }
 
-/** Signs up a brand-new reseller (on UNILAG) and lands on the reseller dashboard. Returns the store link slug. */
-export async function signUpReseller(page: Page, storeName: string): Promise<string> {
-  const slug = `e2e-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+/** Signs up a brand-new reseller through onboarding and lands on "My store". */
+export async function signUpReseller(page: Page, storeName: string, slug: string, campusLabel = "UNILAG · University of Lagos") {
   await signIn(page, randomLocalPhone());
   await expect(page).toHaveURL(/\/onboarding$/);
   await page.getByLabel("Your name").fill("E2E Reseller");
-  await page.getByLabel("Your campus").selectOption({ label: "UNILAG · University of Lagos" });
+  await page.getByLabel("Your campus").selectOption({ label: campusLabel });
   await page.getByLabel(/I want to resell/i).check();
   await page.getByLabel("Store name").fill(storeName);
   await page.getByLabel("Store link").fill(slug);
@@ -94,5 +103,4 @@ export async function signUpReseller(page: Page, storeName: string): Promise<str
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto("/reseller");
   await expect(page.getByRole("heading", { name: storeName })).toBeVisible();
-  return slug;
 }

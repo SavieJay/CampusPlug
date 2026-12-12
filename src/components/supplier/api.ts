@@ -1,28 +1,9 @@
 "use client";
 
 import { compressImage } from "@/lib/image-compress";
+import { api } from "../api";
 
-/** Shape of API errors from src/server/http.ts. */
-export type ApiError = { code: string; message: string; details?: { fields?: Record<string, string>; [k: string]: unknown } };
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
-
-const OFFLINE: ApiError = { code: "offline", message: "You seem to be offline. Check your connection and try again." };
-
-export async function api<T = Record<string, unknown>>(url: string, init: RequestInit & { json?: unknown } = {}): Promise<ApiResult<T>> {
-  const { json, headers, ...rest } = init;
-  try {
-    const res = await fetch(url, {
-      ...rest,
-      headers: { ...(json !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
-      body: json !== undefined ? JSON.stringify(json) : rest.body,
-    });
-    const body = await res.json().catch(() => null);
-    if (res.ok && body?.ok) return { ok: true, data: body as T };
-    return { ok: false, error: body?.error ?? { code: `http_${res.status}`, message: "Something went wrong. Please try again." } };
-  } catch {
-    return { ok: false, error: OFFLINE };
-  }
-}
+export { api, type ApiError, type ApiResult } from "../api";
 
 export type PreparedPhoto = { blob: Blob; previewUrl: string; bytes: number };
 

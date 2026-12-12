@@ -9,7 +9,7 @@ export function Logo({ className = "" }: { className?: string }) {
         <path d="M16 23v3" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
       </svg>
       <span className="text-lg">
-        Campus<span className="text-accent-500">Plug</span>
+        Campus<span className="text-accent-700">Plug</span>
       </span>
     </span>
   );

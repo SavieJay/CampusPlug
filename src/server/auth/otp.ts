@@ -43,7 +43,16 @@ export function hashIp(secret: string, ip: string | null | undefined): string | 
 }
 
 export function otpMessage(code: string, purpose: OtpPurpose): string {
-  const what = purpose === "CHECKOUT" ? "to confirm your order" : purpose === "ORDER_ACCESS" ? "to view your order" : "to sign in";
+  const what =
+    purpose === "CHECKOUT"
+      ? "to confirm your order"
+      : purpose === "ORDER_ACCESS"
+        ? "to view your order"
+        : purpose === "BANK_ACCOUNT"
+          ? "to change where your CampusPlug earnings are paid. If you didn't ask for this, ignore it"
+          : purpose === "REFUND_ACCOUNT"
+            ? "to choose the bank account your CampusPlug refund goes to. If you didn't ask for this, ignore it"
+            : "to sign in";
   return `${code} is your CampusPlug code ${what}. It expires in 10 minutes. Never share it, not even with a seller.`;
 }
 
@@ -74,9 +83,10 @@ export async function requestOtp(
     }
   }
 
-  // Hourly caps per phone (all purposes) and per IP.
+  // Hourly caps per phone and purpose, and per IP. Per purpose so that someone requesting sign-in codes for a
+  // victim's number can't also block their checkout, bank account or refund codes (security review, M7).
   const recentForPhone = await db.otpChallenge.findMany({
-    where: { phone, createdAt: { gt: hourAgo } },
+    where: { phone, purpose: input.purpose, createdAt: { gt: hourAgo } },
     orderBy: { createdAt: "asc" },
     select: { createdAt: true },
   });

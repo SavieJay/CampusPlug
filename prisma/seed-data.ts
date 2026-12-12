@@ -298,3 +298,6 @@ export const DEMO_STORE_ITEMS: [string, "FIXED" | "PERCENT", number, string][] =
   ["zobo-6-pack", "PERCENT", 1_500, "ZOBO6P"],
   ["power-bank-20000", "FIXED", 150_000, "PWRBNK"],
 ];
+
+/** Products with a running boost in the demo, so "Promoted" shows in the reseller catalogue: [product slug, plan name]. */
+export const DEMO_BOOSTS: [string, string][] = [["rechargeable-reading-lamp", "7 days"]];

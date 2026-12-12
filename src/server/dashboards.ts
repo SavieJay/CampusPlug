@@ -1,24 +1,33 @@
-import { applyBps, koboFromDb } from "@/lib/money";
+import { koboFromDb } from "@/lib/money";
+import { IN_DELIVERY_STATUSES, SUPPLIER_TODO_STATUSES } from "@/lib/order-flow";
+import { optionBaseKobo, sellingPriceRange, unitMarginKobo, unitTakeHomeKobo } from "@/lib/pricing";
 import type { DbLike } from "@/server/db";
 import { userBalanceKobo } from "@/server/ledger/balances";
 import { listSupplierProducts } from "@/server/catalogue/products";
-import { unitSellingPriceKobo } from "@/server/money/pricing";
 
-/** Orders a supplier still has to act on. */
-const SUPPLIER_TODO = ["PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED"] as const;
-/** Orders whose money is still held in escrow (shows as "pending" earnings). */
-const IN_ESCROW = ["PAID_ESCROW", "SUPPLIER_ACCEPTED", "PACKED", "OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "DELIVERED", "DISPUTED"] as const;
+/** Orders still in progress whose earnings aren't paid out yet (shows as "pending" earnings). */
+const IN_ESCROW = [...SUPPLIER_TODO_STATUSES, ...IN_DELIVERY_STATUSES];
 export const LOW_STOCK_THRESHOLD = 3;
 
 export async function supplierOverview(db: DbLike, userId: string) {
   const profile = await db.supplierProfile.findUnique({
     where: { userId },
-    select: { id: true, businessName: true, kycStatus: true, isPaused: true, campus: { select: { shortName: true } } },
+    select: {
+      id: true,
+      businessName: true,
+      kycStatus: true,
+      isPaused: true,
+      pauseMessage: true,
+      pausedUntil: true,
+      ratingSum: true,
+      ratingCount: true,
+      campus: { select: { shortName: true } },
+    },
   });
   if (!profile) return null;
 
-  const [ordersToFulfil, lowStock, available, pendingPayouts, products, deliveryRates] = await Promise.all([
-    db.order.count({ where: { supplierId: profile.id, status: { in: [...SUPPLIER_TODO] } } }),
+  const [ordersToFulfil, lowStock, available, pendingPayouts, products, deliveryRates, takenDown, openDisputes] = await Promise.all([
+    db.order.count({ where: { supplierId: profile.id, status: { in: SUPPLIER_TODO_STATUSES } } }),
     db.productVariant.count({
       where: { isActive: true, stock: { lte: LOW_STOCK_THRESHOLD }, product: { supplierId: profile.id, status: "ACTIVE" } },
     }),
@@ -30,10 +39,20 @@ export async function supplierOverview(db: DbLike, userId: string) {
       orderBy: { feeKobo: "asc" },
       select: { method: true, feeKobo: true, campus: { select: { shortName: true } } },
     }),
+    // Listings CampusPlug took down or turned away (D63), with the reason.
+    db.product.findMany({
+      where: { supplierId: profile.id, status: "REMOVED", moderationNote: { not: null } },
+      orderBy: { updatedAt: "desc" },
+      take: 5,
+      select: { id: true, title: true, moderationNote: true },
+    }),
+    db.dispute.count({ where: { status: "OPEN", order: { supplierId: profile.id } } }),
   ]);
 
   return {
     profile,
+    takenDown,
+    openDisputes,
     ordersToFulfil,
     lowStock,
     availableKobo: available,
@@ -42,6 +61,9 @@ export async function supplierOverview(db: DbLike, userId: string) {
     deliveryRates,
   };
 }
+
+/** Why a product in a reseller's store isn't on sale right now, if it isn't. */
+export type StoreItemState = "live" | "sold_out" | "paused" | "removed";
 
 export async function resellerOverview(db: DbLike, userId: string) {
   const profile = await db.resellerProfile.findUnique({
@@ -56,16 +78,37 @@ export async function resellerOverview(db: DbLike, userId: string) {
           id: true,
           slug: true,
           name: true,
+          tagline: true,
           isPaused: true,
+          suspendedAt: true,
+          suspendedReason: true,
+          campusId: true,
+          campus: { select: { shortName: true } },
           items: {
             where: { isActive: true },
-            orderBy: { position: "asc" },
+            orderBy: [{ position: "asc" }, { createdAt: "desc" }],
             select: {
               id: true,
               code: true,
               marginType: true,
               marginValue: true,
-              product: { select: { title: true, basePriceKobo: true, status: true, images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true } } } },
+              product: {
+                select: {
+                  id: true,
+                  title: true,
+                  basePriceKobo: true,
+                  status: true,
+                  supplier: {
+                    select: {
+                      isPaused: true,
+                      user: { select: { status: true } },
+                      deliveryRates: { where: { isActive: true }, select: { campusId: true } },
+                    },
+                  },
+                  images: { take: 1, orderBy: { position: "asc" }, select: { url: true, thumbUrl: true } },
+                  variants: { where: { isActive: true }, select: { priceOverrideKobo: true, stock: true } },
+                },
+              },
             },
           },
         },
@@ -77,10 +120,10 @@ export async function resellerOverview(db: DbLike, userId: string) {
 
   const [config, pending, available, paidOut, ordersCount] = await Promise.all([
     db.platformConfig.findUniqueOrThrow({ where: { id: 1 }, select: { platformFeeBps: true } }),
-    db.order.aggregate({ where: { resellerId: profile.id, status: { in: [...IN_ESCROW] } }, _sum: { resellerEarningsKobo: true } }),
+    db.order.aggregate({ where: { resellerId: profile.id, status: { in: IN_ESCROW } }, _sum: { resellerEarningsKobo: true } }),
     userBalanceKobo(db, userId, "RESELLER_BALANCE"),
     db.payout.aggregate({ where: { userId, source: "RESELLER", status: "PAID" }, _sum: { amountKobo: true } }),
-    db.order.count({ where: { resellerId: profile.id, status: { not: "PENDING_PAYMENT" } } }),
+    db.order.count({ where: { resellerId: profile.id, status: { notIn: ["PENDING_PAYMENT", "CANCELLED", "REFUNDED"] } } }),
   ]);
 
   return {
@@ -88,19 +131,36 @@ export async function resellerOverview(db: DbLike, userId: string) {
     platformFeeBps: config.platformFeeBps,
     store: store && {
       ...store,
+      campus: store.campus?.shortName ?? null,
       items: store.items.map((i) => {
+        const p = i.product;
         const margin = { type: i.marginType, value: i.marginValue };
-        const price = unitSellingPriceKobo(i.product.basePriceKobo, margin);
-        const marginKobo = price - i.product.basePriceKobo;
+        const inStock = p.variants.filter((v) => v.stock > 0);
+        const bases = (inStock.length > 0 ? inStock : p.variants).map((v) => optionBaseKobo(p.basePriceKobo, v.priceOverrideKobo));
+        const range = sellingPriceRange(bases.length > 0 ? bases : [p.basePriceKobo], margin);
+        // Take-home shown for the cheapest option; FIXED profit is the same on every option.
+        const cheapest = Math.min(...(bases.length > 0 ? bases : [p.basePriceKobo]));
+        const state: StoreItemState =
+          p.status === "REMOVED"
+            ? "removed"
+            : p.status !== "ACTIVE" || p.supplier.isPaused || p.supplier.user.status !== "ACTIVE"
+              ? "paused"
+              : inStock.length === 0
+                ? "sold_out"
+                : "live";
         return {
           id: i.id,
           code: i.code,
-          title: i.product.title,
-          imageUrl: i.product.images[0] ? (i.product.images[0].thumbUrl ?? i.product.images[0].url) : null,
-          sellingPriceKobo: price,
+          productId: p.id,
+          title: p.title,
+          imageUrl: p.images[0] ? (p.images[0].thumbUrl ?? p.images[0].url) : null,
+          sellingPriceKobo: range.minKobo,
+          priceVaries: range.minKobo !== range.maxKobo,
           /** What the reseller keeps per unit after the platform's cut of the margin. */
-          profitKobo: marginKobo - applyBps(marginKobo, config.platformFeeBps),
-          available: i.product.status === "ACTIVE",
+          profitKobo: unitTakeHomeKobo(unitMarginKobo(cheapest, margin), config.platformFeeBps),
+          /** Whether the supplier delivers to the store's campus (so a share can say "delivered on X campus"). */
+          deliversToStoreCampus: p.supplier.deliveryRates.some((r) => r.campusId === store.campusId),
+          state,
         };
       }),
     },
@@ -109,20 +169,4 @@ export async function resellerOverview(db: DbLike, userId: string) {
     paidOutKobo: koboFromDb(paidOut._sum.amountKobo),
     ordersCount,
   };
-}
-
-export async function adminOverview(db: DbLike) {
-  const [users, suppliers, resellers, activeProducts, openReports, openDisputes, campuses] = await Promise.all([
-    db.user.count({ where: { status: "ACTIVE" } }),
-    db.supplierProfile.count(),
-    db.resellerProfile.count(),
-    db.product.count({ where: { status: "ACTIVE" } }),
-    db.report.count({ where: { status: "OPEN" } }),
-    db.dispute.count({ where: { status: "OPEN" } }),
-    db.campus.findMany({
-      orderBy: { shortName: "asc" },
-      select: { id: true, shortName: true, name: true, city: true, state: true, isActive: true, _count: { select: { hostels: true, pickupPoints: true, zones: true } } },
-    }),
-  ]);
-  return { users, suppliers, resellers, activeProducts, openReports, openDisputes, campuses };
 }

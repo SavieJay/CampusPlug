@@ -53,7 +53,7 @@ describe("requesting a code", () => {
     expect((await requestOtp(d, { phone, purpose: "LOGIN" })).ok).toBe(true);
   });
 
-  it("caps codes per phone per hour", async () => {
+  it("caps codes per phone per hour, for each purpose on its own", async () => {
     const phone = randomPhone();
     const d = deps();
     for (let i = 0; i < OTP_RULES.maxPerPhonePerHour; i++) {
@@ -63,6 +63,8 @@ describe("requesting a code", () => {
     const blocked = await requestOtp(d, { phone, purpose: "LOGIN" });
     expect(blocked.ok).toBe(false);
     expect(blocked.ok === false && blocked.reason).toBe("rate_limited");
+    // Sign-in codes used up (say, by someone else) don't block a checkout code for the same number.
+    expect((await requestOtp(d, { phone, purpose: "CHECKOUT" })).ok).toBe(true);
     d.c.advance(3600);
     expect((await requestOtp(d, { phone, purpose: "LOGIN" })).ok).toBe(true);
   });

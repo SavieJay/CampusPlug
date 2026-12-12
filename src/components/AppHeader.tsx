@@ -16,7 +16,7 @@ export async function HeaderActions() {
   }
   const initial = (user.name ?? "?").trim().charAt(0).toUpperCase() || "?";
   return (
-    <nav aria-label="Account" className="flex items-center gap-2">
+    <nav aria-label={t("nav.account")} className="flex items-center gap-2">
       <Link
         href={isOnboarded(user) ? "/dashboard" : "/onboarding"}
         className="rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50"

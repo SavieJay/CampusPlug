@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "worker": "tsx --conditions=react-server scripts/worker.ts",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "postinstall": "prisma generate",
@@ -20,7 +21,8 @@
     "test:watch": "vitest --project unit",
     "test:e2e": "playwright test",
     "admin:grant": "tsx scripts/grant-admin.ts",
-    "assets:generate": "tsx scripts/generate-assets.ts"
+    "assets:generate": "tsx scripts/generate-assets.ts",
+    "lighthouse": "tsx --conditions=react-server scripts/lighthouse.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
@@ -36,6 +38,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "22.20.7",
@@ -46,6 +49,7 @@
     "dotenv": "18.0.10",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "lighthouse": "13.8.0",
     "tailwindcss": "4.3.3",
     "tsx": "4.23.15",
     "typescript": "^5",
@@ -53,5 +57,8 @@
   },
   "engines": {
     "node": ">=22.12"
+  },
+  "overrides": {
+    "effect": "3.22.6"
   }
 }

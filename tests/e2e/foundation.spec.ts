@@ -30,7 +30,7 @@ test.describe("Milestone 1: foundation", () => {
     await expect(page.getByRole("heading", { name: "Hi Chidi" })).toBeVisible();
     await page.getByRole("link", { name: /my store/i }).click();
     await expect(page.getByRole("heading", { name: "Chidi Gadgets" })).toBeVisible();
-    const wa = page.getByRole("link", { name: /share on whatsapp/i });
+    const wa = page.getByRole("link", { name: /share my store/i });
     await expect(wa).toHaveAttribute("href", new RegExp(`^https://wa\\.me/\\?text=.*${slug}`));
     await expectNoHorizontalScroll(page);
 

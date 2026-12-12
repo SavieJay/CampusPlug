@@ -1,180 +1,180 @@
 import type { Metadata } from "next";
+import { BADGE_LABEL } from "@/lib/badges";
 import Link from "next/link";
 import { ProductPhoto } from "@/components/ProductPhoto";
-import { Badge, Button, Card, Input, PageTitle, Select } from "@/components/ui";
-import { formatNaira, koboToNairaInput } from "@/lib/money";
+import { OfflineNotice } from "@/components/reseller/OfflineNotice";
+import { ResellerTabs } from "@/components/reseller/ResellerTabs";
+import { Badge, Card, Input, PageTitle, Select } from "@/components/ui";
+import { formatNaira } from "@/lib/money";
 import { requireArea } from "@/server/auth/current";
-import { browseCatalogue, catalogueFilterOptions, parseCatalogueParams, type CatalogueCard, type CatalogueFilters } from "@/server/catalogue/catalogue";
+import {
+  browseCatalogue,
+  CATALOGUE_SORTS,
+  catalogueFilters,
+  catalogueSearchParams,
+  parseCatalogueQuery,
+  SORT_LABEL,
+} from "@/server/catalogue/browse";
 import { db } from "@/server/db";
-import { resellerForUser } from "@/server/reseller/store";
+import { resellerStoreForUser } from "@/server/storefront/store";
 
-export const metadata: Metadata = { title: "Find products to sell" };
+export const metadata: Metadata = { title: "Find products" };
 
-function queryString(f: CatalogueFilters, page: number) {
-  const p = new URLSearchParams();
-  if (f.q) p.set("q", f.q);
-  if (f.campus) p.set("campus", f.campus);
-  if (f.category) p.set("category", f.category);
-  if (f.minKobo) p.set("min", koboToNairaInput(f.minKobo));
-  if (f.maxKobo) p.set("max", koboToNairaInput(f.maxKobo));
-  if (f.minRating) p.set("rating", String(f.minRating));
-  if (f.sort !== "new") p.set("sort", f.sort);
-  if (page > 1) p.set("page", String(page));
-  const s = p.toString();
-  return s ? `?${s}` : "";
-}
-
-function ProductCard({ card, priority }: { card: CatalogueCard; priority: boolean }) {
-  return (
-    <li>
-      <Link href={`/reseller/products/${card.id}`} className="block h-full overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 hover:ring-brand-500">
-        <div className="relative">
-          <ProductPhoto src={card.image} alt="" size={360} priority={priority} className="aspect-square h-auto w-full rounded-none" />
-          <div className="absolute left-2 top-2 flex flex-col items-start gap-1">
-            {card.promoted && <Badge tone="accent">Promoted</Badge>}
-            {card.inMyStore && <Badge tone="brand">In your store</Badge>}
-          </div>
-        </div>
-        <div className="space-y-1 p-3">
-          <p className="line-clamp-2 text-sm font-medium">{card.title}</p>
-          <p className="text-sm">
-            <span className="text-stone-500">Supplier price </span>
-            <span className="font-bold">{formatNaira(card.basePriceKobo)}</span>
-          </p>
-          <p className="truncate text-xs text-stone-500">
-            {card.supplier}
-            {card.rating !== null ? ` · ★ ${card.rating}` : ""} · {card.campus}
-          </p>
-          <p className="text-xs text-stone-500">
-            {card.stock} in stock{card.allowPayOnDelivery ? " · Pay on delivery" : ""}
-          </p>
-        </div>
-      </Link>
-    </li>
-  );
-}
-
+/**
+ * The reseller catalogue. Search and filters are a plain GET form, so it works without JavaScript and
+ * every result page is a shareable, cacheable URL. Promoted (boosted) products lead each page.
+ */
 export default async function CataloguePage({ searchParams }: PageProps<"/reseller/catalogue">) {
   const user = await requireArea("reseller");
-  const [ctx, params] = await Promise.all([resellerForUser(db, user.id), searchParams]);
-  const filters = parseCatalogueParams(params);
-  const [result, options] = await Promise.all([
-    browseCatalogue(db, filters, { homeCampusId: ctx.storefront.campusId, storefrontId: ctx.storefront.id }),
-    catalogueFilterOptions(db),
-  ]);
-  const activeFilters = [filters.campus, filters.category, filters.minKobo, filters.maxKobo, filters.minRating].filter((v) => v !== undefined).length + (filters.sort !== "new" ? 1 : 0);
-  const cards = [...result.promoted, ...result.items];
+  const [{ store }, params, filters] = await Promise.all([resellerStoreForUser(db, user.id), searchParams, catalogueFilters(db)]);
+  const defaultCampusId = store.campusId ?? user.homeCampusId;
+  const query = parseCatalogueQuery(params, defaultCampusId);
+  const result = await browseCatalogue(db, { query, storefrontId: store.id });
+  const campus = filters.campuses.find((c) => c.id === query.campusId);
+  const filtersOpen = !!query.categoryId || query.payOnDelivery || query.sort !== "newest" || query.campusId !== defaultCampusId;
+  const pageHref = (page: number) => {
+    const qs = catalogueSearchParams({ ...query, page: result.page }, defaultCampusId, page).toString();
+    return `/reseller/catalogue${qs ? `?${qs}` : ""}`;
+  };
 
   return (
     <div className="space-y-4">
-      <Link href="/reseller" className="inline-block text-sm font-semibold text-brand-700">
-        ← Reseller dashboard
-      </Link>
-      <PageTitle title="Find products to sell" subtitle="Pick products, set your profit, share on WhatsApp. No stock, no upfront money." />
+      <ResellerTabs active="catalogue" />
+      <OfflineNotice savedAt={new Date().toISOString()} />
+      <PageTitle
+        title="Find products to sell"
+        subtitle={`${result.total} ${result.total === 1 ? "product" : "products"}${campus ? ` delivered on ${campus.shortName}` : " on all campuses"}${query.q ? ` matching “${query.q}”` : ""}`}
+      />
 
-      <form method="get" className="space-y-3" role="search">
+      <form action="/reseller/catalogue" method="get" role="search" className="space-y-3">
         <div className="flex gap-2">
-          <label htmlFor="catalogue-q" className="sr-only">
+          <label htmlFor="q" className="sr-only">
             Search products
           </label>
-          <Input id="catalogue-q" name="q" type="search" defaultValue={filters.q ?? ""} placeholder="Search e.g. noodles, hoodie" className="flex-1" />
-          <Button type="submit">Search</Button>
+          <Input id="q" name="q" type="search" defaultValue={query.q} placeholder="Search: noodles, jeans, charger…" maxLength={60} enterKeyHint="search" />
+          <button type="submit" className="min-h-11 shrink-0 rounded-xl bg-brand-600 px-4 text-[15px] font-semibold text-white hover:bg-brand-700">
+            Search
+          </button>
         </div>
-        <details className="rounded-xl bg-white ring-1 ring-stone-200" open={activeFilters > 0}>
-          <summary className="flex min-h-11 cursor-pointer items-center px-4 text-sm font-semibold">
-            Filters{activeFilters > 0 ? ` (${activeFilters})` : ""}
-          </summary>
-          <div className="grid grid-cols-2 gap-3 px-4 pb-4">
-            <label className="space-y-1 text-sm font-semibold">
-              <span>Campus</span>
-              <Select name="campus" defaultValue={filters.campus ?? ""}>
-                <option value="">My campus</option>
-                <option value="all">All campuses</option>
-                {options.campuses.map((c) => (
-                  <option key={c.slug} value={c.slug}>
-                    {c.shortName}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label className="space-y-1 text-sm font-semibold">
-              <span>Category</span>
-              <Select name="category" defaultValue={filters.category ?? ""}>
-                <option value="">All</option>
-                {options.categories.map((c) => (
-                  <option key={c.slug} value={c.slug}>
+        <details open={filtersOpen} className="rounded-xl bg-white ring-1 ring-stone-200">
+          <summary className="min-h-11 cursor-pointer px-3 py-2.5 text-[15px] font-semibold text-stone-800">Filters and sort</summary>
+          <div className="grid gap-3 px-3 pb-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label htmlFor="category" className="block text-sm font-semibold text-stone-800">
+                Category
+              </label>
+              <Select id="category" name="category" defaultValue={query.categoryId ?? ""}>
+                <option value="">All categories</option>
+                {filters.categories.map((c) => (
+                  <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
               </Select>
-            </label>
-            <label className="space-y-1 text-sm font-semibold">
-              <span>Min price (₦)</span>
-              <Input name="min" inputMode="decimal" defaultValue={koboToNairaInput(filters.minKobo)} />
-            </label>
-            <label className="space-y-1 text-sm font-semibold">
-              <span>Max price (₦)</span>
-              <Input name="max" inputMode="decimal" defaultValue={koboToNairaInput(filters.maxKobo)} />
-            </label>
-            <label className="space-y-1 text-sm font-semibold">
-              <span>Supplier rating</span>
-              <Select name="rating" defaultValue={filters.minRating ? String(filters.minRating) : ""}>
-                <option value="">Any</option>
-                <option value="4">4★ and up</option>
-                <option value="3">3★ and up</option>
-              </Select>
-            </label>
-            <label className="space-y-1 text-sm font-semibold">
-              <span>Sort</span>
-              <Select name="sort" defaultValue={filters.sort}>
-                <option value="new">Newest</option>
-                <option value="price_asc">Price: low to high</option>
-                <option value="price_desc">Price: high to low</option>
-              </Select>
-            </label>
-            <div className="col-span-2 flex gap-2">
-              <Button type="submit" className="flex-1">
-                Apply filters
-              </Button>
-              <Link href="/reseller/catalogue" className="inline-flex min-h-11 items-center px-3 text-sm font-semibold text-brand-700">
-                Clear
-              </Link>
             </div>
+            <div className="space-y-1.5">
+              <label htmlFor="campus" className="block text-sm font-semibold text-stone-800">
+                Delivers to
+              </label>
+              <Select id="campus" name="campus" defaultValue={query.campusId ?? "any"}>
+                <option value="any">Any campus</option>
+                {filters.campuses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.shortName}
+                    {c.id === defaultCampusId ? " (your campus)" : ""}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="sort" className="block text-sm font-semibold text-stone-800">
+                Sort by
+              </label>
+              <Select id="sort" name="sort" defaultValue={query.sort}>
+                {CATALOGUE_SORTS.map((s) => (
+                  <option key={s} value={s}>
+                    {SORT_LABEL[s]}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <label className="flex items-center gap-3 self-end py-2">
+              <input type="checkbox" name="pod" value="1" defaultChecked={query.payOnDelivery} className="size-5 accent-brand-600" />
+              <span className="text-[15px]">Pay on delivery only</span>
+            </label>
+            <button type="submit" className="min-h-11 rounded-xl bg-white px-4 text-[15px] font-semibold text-stone-900 ring-1 ring-stone-300 hover:bg-stone-100 sm:col-span-2">
+              Apply
+            </button>
           </div>
         </details>
       </form>
 
-      {cards.length === 0 ? (
+      {result.items.length === 0 ? (
         <Card className="space-y-2">
           <p className="font-semibold">No products match.</p>
-          <p className="text-sm text-stone-600">
-            Try another search, or{" "}
-            <Link href="/reseller/catalogue?campus=all" className="font-semibold text-brand-700">
-              look on all campuses
-            </Link>
-            .
-          </p>
+          <p className="text-sm text-stone-600">Try fewer words, another category, or products from any campus.</p>
+          <Link href="/reseller/catalogue?campus=any" className="inline-flex min-h-11 items-center text-[15px] font-semibold text-brand-700 underline">
+            Show everything
+          </Link>
         </Card>
       ) : (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Products">
-          {cards.map((card, i) => (
-            <ProductCard key={card.id} card={card} priority={i < 4} />
+          {result.items.map((p, i) => (
+            <li key={p.id}>
+              <Link href={`/reseller/catalogue/${p.id}`} className="block h-full">
+                <Card className={`h-full overflow-hidden p-0 transition hover:ring-brand-500 ${p.promoted ? "ring-accent-400" : ""}`}>
+                  <div className="relative">
+                    <ProductPhoto src={p.imageUrl} alt="" size={360} priority={i < 2} className="aspect-square h-auto w-full rounded-none" />
+                    {p.promoted && (
+                      <span className="absolute left-2 top-2">
+                        <Badge tone="accent">Promoted</Badge>
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1 p-3">
+                    <p className="line-clamp-2 text-sm font-medium">{p.title}</p>
+                    <p className="text-sm">
+                      <span className="text-stone-500">{p.minBaseKobo !== p.maxBaseKobo ? "Supplier price from " : "Supplier price "}</span>
+                      <span className="font-bold text-stone-900">{formatNaira(p.minBaseKobo)}</span>
+                    </p>
+                    <p className="truncate text-xs text-stone-500">
+                      {p.supplierName}
+                      {p.supplierCampus ? ` · ${p.supplierCampus}` : ""}
+                      {p.supplierRating ? ` · ★ ${p.supplierRating.average.toFixed(1)} (${p.supplierRating.count})` : ""}
+                    </p>
+                    {(p.inMyStore || p.payOnDelivery || p.supplierBadges.length > 0) && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {p.supplierBadges.map((b) => (
+                          <Badge key={b} tone="accent">
+                            {BADGE_LABEL[b]}
+                          </Badge>
+                        ))}
+                        {p.inMyStore && <Badge tone="brand">In your store</Badge>}
+                        {p.payOnDelivery && <Badge>Pay on delivery</Badge>}
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              </Link>
+            </li>
           ))}
         </ul>
       )}
 
-      {(result.page > 1 || result.hasMore) && (
-        <nav aria-label="Pages" className="flex items-center justify-between">
+      {result.pageCount > 1 && (
+        <nav aria-label="Pages" className="flex items-center justify-between gap-3">
           {result.page > 1 ? (
-            <Link href={`/reseller/catalogue${queryString(filters, result.page - 1)}`} className="min-h-11 py-3 text-sm font-semibold text-brand-700">
+            <Link href={pageHref(result.page - 1)} className="inline-flex min-h-11 items-center rounded-xl px-3 font-semibold text-brand-700 ring-1 ring-stone-300" rel="prev">
               ← Previous
             </Link>
           ) : (
             <span />
           )}
-          <span className="text-sm text-stone-500">Page {result.page}</span>
-          {result.hasMore ? (
-            <Link href={`/reseller/catalogue${queryString(filters, result.page + 1)}`} className="min-h-11 py-3 text-sm font-semibold text-brand-700">
+          <span className="text-sm text-stone-600">
+            Page {result.page} of {result.pageCount}
+          </span>
+          {result.page < result.pageCount ? (
+            <Link href={pageHref(result.page + 1)} className="inline-flex min-h-11 items-center rounded-xl px-3 font-semibold text-brand-700 ring-1 ring-stone-300" rel="next">
               Next →
             </Link>
           ) : (

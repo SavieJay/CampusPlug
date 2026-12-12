@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { RunnerApply } from "@/components/RunnerApply";
 import { Alert, Card, PageTitle } from "@/components/ui";
 import { requireUser } from "@/server/auth/current";
 import { hasRole } from "@/server/auth/rbac";
+import { db } from "@/server/db";
 import { getT } from "@/server/i18n";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -11,12 +13,18 @@ const ROLE_LABEL = { supplier: "a supplier account", reseller: "a reseller store
 
 export default async function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
   const user = await requireUser({ next: "/dashboard" });
-  const [{ t }, params] = await Promise.all([getT(), searchParams]);
+  const [{ t }, params, runner] = await Promise.all([
+    getT(),
+    searchParams,
+    db.runnerProfile.findUnique({ where: { userId: user.id }, select: { isApproved: true } }),
+  ]);
   const need = typeof params.need === "string" && params.need in ROLE_LABEL ? (params.need as keyof typeof ROLE_LABEL) : null;
 
   const tiles: { href: string; title: string; body: string; tone: "brand" | "plain" }[] = [];
   if (hasRole(user, "SUPPLIER")) tiles.push({ href: "/supplier", title: "Supplier dashboard", body: "Orders to fulfil, stock and earnings", tone: "brand" });
   if (hasRole(user, "RESELLER")) tiles.push({ href: "/reseller", title: "My store", body: "Share products and track your profit", tone: "brand" });
+  if (hasRole(user, "RUNNER")) tiles.push({ href: "/runner", title: "Deliveries", body: "Orders to deliver and the buyer's code at handover", tone: "brand" });
+  if (hasRole(user, "SUPPLIER") || hasRole(user, "RESELLER")) tiles.push({ href: "/payouts", title: "Payouts", body: "Withdraw your earnings to your bank", tone: "plain" });
   if (hasRole(user, "ADMIN")) tiles.push({ href: "/admin", title: "Admin", body: "Campuses, verification, moderation", tone: "brand" });
   if (!hasRole(user, "RESELLER"))
     tiles.push({ href: "/onboarding?add=reseller", title: t("dashboard.becomeReseller"), body: "No stock and no upfront money. Earn on every order.", tone: "plain" });
@@ -48,6 +56,11 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
             </Link>
           </li>
         ))}
+        {!hasRole(user, "RUNNER") && user.homeCampusId && (
+          <li>
+            <RunnerApply pending={!!runner && !runner.isApproved} />
+          </li>
+        )}
       </ul>
     </div>
   );

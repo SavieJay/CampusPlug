@@ -31,10 +31,23 @@ export function homePathFor(user: Pick<SessionUser, "roles" | "privacyConsentAt"
   return "/dashboard";
 }
 
-/** Only allow same-site relative paths as post-login redirects (prevents open redirects). */
+const BASE = "https://campusplug.invalid";
+
+/**
+ * Only allow same-site relative paths as post-login redirects (prevents open redirects). Browsers drop tabs and
+ * newlines from URLs and read `\` as `/`, so `/\t/evil.example` would become `//evil.example`: anything with a control
+ * character or backslash is refused, and the rest must resolve to this site when parsed the way a browser does.
+ */
 export function safeNextPath(next: string | null | undefined, fallback = "/dashboard"): string {
-  if (!next || typeof next !== "string") return fallback;
-  if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return fallback;
-  if (next.startsWith("/api/") || next.startsWith("/login")) return fallback;
-  return next;
+  if (!next || typeof next !== "string" || next.length > 2000) return fallback;
+  if (!next.startsWith("/") || /[\u0000-\u001f\u007f\\]/.test(next)) return fallback;
+  let url: URL;
+  try {
+    url = new URL(next, BASE);
+  } catch {
+    return fallback;
+  }
+  if (url.origin !== BASE) return fallback;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/login")) return fallback;
+  return url.pathname + url.search + url.hash;
 }

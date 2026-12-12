@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { env, isMockOutboxExposed, resetEnvCache } from "@/lib/env";
 import { translate } from "@/lib/i18n";
 import { en, pcm } from "@/lib/i18n/messages";
+import { envWithoutAppSettings } from "../support/env";
 
 describe("i18n", () => {
   it("interpolates variables", () => {
@@ -29,7 +30,7 @@ describe("environment validation", () => {
   });
 
   function setEnv(vars: Record<string, string | undefined>) {
-    process.env = { ...original, DATABASE_URL: "postgresql://u:p@localhost:5432/x", AUTH_SECRET: "x".repeat(40), ...vars };
+    process.env = { ...envWithoutAppSettings(original), DATABASE_URL: "postgresql://u:p@localhost:5432/x", AUTH_SECRET: "x".repeat(40), ...vars };
     resetEnvCache();
   }
 

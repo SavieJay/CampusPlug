@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasContactDetails } from "@/lib/sms-text";
 import { koboFromDb } from "@/lib/money";
 import type { NgPhone } from "@/lib/phone";
 import { checkStoreSlug, slugify } from "@/lib/slug";
@@ -11,6 +12,7 @@ import { revokeAllSessions } from "./sessions";
 /** Order states in which money or goods are still moving; accounts with these cannot be deleted. */
 const ACTIVE_ORDER_STATUSES = [
   "PENDING_PAYMENT",
+  "PLACED", // pay on delivery, waiting for the supplier
   "PAID_ESCROW",
   "SUPPLIER_ACCEPTED",
   "PACKED",
@@ -37,8 +39,18 @@ export const onboardingSchema = z
     consent: z.literal(true, { error: "You need to accept the privacy notice to continue" }),
     becomeSupplier: z.boolean().default(false),
     becomeReseller: z.boolean().default(false),
-    businessName: z.string().trim().max(60).optional(),
-    storeName: z.string().trim().max(60).optional(),
+    businessName: z
+      .string()
+      .trim()
+      .max(60)
+      .refine((v) => !hasContactDetails(v), "Leave phone numbers, account numbers and links out of the name")
+      .optional(),
+    storeName: z
+      .string()
+      .trim()
+      .max(60)
+      .refine((v) => !hasContactDetails(v), "Leave phone numbers, account numbers and links out of the name")
+      .optional(),
     storeSlug: z.string().trim().max(30).optional(),
   })
   .superRefine((v, ctx) => {

@@ -52,6 +52,7 @@ export const PRODUCT_NOTICES: Record<string, { tone: "success" | "info" | "warni
   saved: { tone: "success", text: "Changes saved." },
   paused: { tone: "info", text: "Paused. Resellers and buyers can't see it until you make it live again." },
   removed: { tone: "success", text: "Product deleted." },
+  boosted: { tone: "success", text: "Boost bought from your earnings. It shows first in the catalogue while it runs." },
 };
 
 export const STATUS_BADGE: Record<string, { label: string; tone: "brand" | "neutral" | "accent" }> = {

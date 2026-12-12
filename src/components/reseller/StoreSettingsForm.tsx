@@ -2,58 +2,80 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Alert, Button, Field, Input } from "../ui";
+import { api } from "../api";
+import { Alert, Button, Card, Field, Input, Select } from "../ui";
 
-export function StoreSettingsForm({ initial, host }: { initial: { name: string; tagline: string; slug: string }; host: string }) {
+type Values = { name: string; tagline: string; campusId: string; isPaused: boolean; pauseMessage: string };
+
+export function StoreSettingsForm({ initial, campuses, storeUrl }: { initial: Values; campuses: { id: string; label: string }[]; storeUrl: string }) {
   const router = useRouter();
-  const [v, setV] = useState(initial);
+  const [values, setValues] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const slugChanged = v.slug.trim().toLowerCase() !== initial.slug;
+  const set = <K extends keyof Values>(key: K, value: Values[K]) => setValues((v) => ({ ...v, [key]: value }));
 
-  async function save() {
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
     setBusy(true);
-    setErrors({});
     setMessage(null);
-    try {
-      const res = await fetch("/api/reseller/store", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) });
-      const body = await res.json().catch(() => null);
-      if (res.ok && body?.ok) {
-        setMessage({ tone: "success", text: "Store details saved." });
-        router.refresh();
-      } else {
-        setErrors(body?.error?.details?.fields ?? {});
-        setMessage({ tone: "error", text: body?.error?.message ?? "Couldn't save. Try again." });
-      }
-    } catch {
-      setMessage({ tone: "error", text: "You seem to be offline. Check your connection and try again." });
-    }
+    setErrors({});
+    const res = await api("/api/reseller/store", { method: "PATCH", json: values });
     setBusy(false);
+    if (!res.ok) {
+      setErrors(res.error.details?.fields ?? {});
+      setMessage({ tone: "error", text: res.error.message });
+      return;
+    }
+    setMessage({ tone: "success", text: "Store settings saved." });
+    router.refresh();
   }
 
+  const err = (k: keyof Values) => (errors[k] ? { "aria-invalid": true, "aria-describedby": `${k}-error` } : {});
+
   return (
-    <form
-      noValidate
-      className="space-y-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <Field label="Store name" htmlFor="store-name" error={errors.name}>
-        <Input id="store-name" value={v.name} maxLength={40} onChange={(e) => setV({ ...v, name: e.target.value })} aria-invalid={!!errors.name} />
-      </Field>
-      <Field label="Tagline (optional)" htmlFor="store-tagline" error={errors.tagline}>
-        <Input id="store-tagline" value={v.tagline} maxLength={80} placeholder="e.g. Snacks delivered to Moremi Hall" onChange={(e) => setV({ ...v, tagline: e.target.value })} />
-      </Field>
-      <Field label="Store link" htmlFor="store-slug" error={errors.slug} hint={`${host}/s/${v.slug.trim().toLowerCase() || "your-store"}`}>
-        <Input id="store-slug" value={v.slug} maxLength={30} autoCapitalize="none" autoCorrect="off" onChange={(e) => setV({ ...v, slug: e.target.value })} aria-invalid={!!errors.slug} />
-      </Field>
-      {slugChanged && <Alert tone="warning">Links you&apos;ve already shared with the old address will stop working.</Alert>}
+    <form onSubmit={submit} noValidate className="space-y-4">
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
+      <Card className="space-y-4">
+        <Field label="Store name" htmlFor="name" error={errors.name}>
+          <Input id="name" value={values.name} maxLength={60} onChange={(e) => set("name", e.target.value)} {...err("name")} />
+        </Field>
+        <Field label="Tagline (optional)" htmlFor="tagline" hint="One line buyers see under your store name" error={errors.tagline}>
+          <Input id="tagline" value={values.tagline} maxLength={120} onChange={(e) => set("tagline", e.target.value)} {...err("tagline")} />
+        </Field>
+        <Field label="Your campus" htmlFor="campusId" hint="Where your buyers are. The catalogue shows products delivered here first." error={errors.campusId}>
+          <Select id="campusId" value={values.campusId} onChange={(e) => set("campusId", e.target.value)} {...err("campusId")}>
+            {campuses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-stone-800">Store link</p>
+          <p className="break-all text-sm text-stone-600">{storeUrl.replace(/^https?:\/\//, "")}</p>
+          <p className="text-sm text-stone-500">Your link can&apos;t change, so links you&apos;ve already shared keep working.</p>
+        </div>
+      </Card>
+
+      <Card className="space-y-3">
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="mt-1 size-5 accent-brand-600" checked={values.isPaused} onChange={(e) => set("isPaused", e.target.checked)} />
+          <span>
+            <span className="block font-semibold">Pause my store</span>
+            <span className="block text-sm text-stone-600">Buyers can still see your store but can&apos;t order until you turn this off.</span>
+          </span>
+        </label>
+        {values.isPaused && (
+          <Field label="Message for buyers (optional)" htmlFor="pauseMessage" hint="e.g. Back after exams on Monday" error={errors.pauseMessage}>
+            <Input id="pauseMessage" value={values.pauseMessage} maxLength={140} onChange={(e) => set("pauseMessage", e.target.value)} {...err("pauseMessage")} />
+          </Field>
+        )}
+      </Card>
+
       <Button type="submit" block disabled={busy}>
-        {busy ? "Saving…" : "Save store details"}
+        {busy ? "Saving…" : "Save settings"}
       </Button>
     </form>
   );

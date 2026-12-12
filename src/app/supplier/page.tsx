@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ProductPhoto } from "@/components/ProductPhoto";
+import { ShopPauseForm } from "@/components/supplier/ShopPauseForm";
+import { SupplierTabs } from "@/components/supplier/SupplierTabs";
 import { Alert, Badge, Card, LinkButton, PageTitle, Stat } from "@/components/ui";
+import { BADGE_LABEL, ratingSummary, supplierBadges } from "@/lib/badges";
 import { formatNaira } from "@/lib/money";
 import { requireArea } from "@/server/auth/current";
 import { DELIVERY_METHOD_LABEL } from "@/server/catalogue/delivery-rates";
@@ -20,9 +23,12 @@ export default async function SupplierPage({ searchParams }: PageProps<"/supplie
   const { profile } = data;
   const notice = typeof query.notice === "string" ? PRODUCT_NOTICES[query.notice] : undefined;
   const owes = data.availableKobo < 0;
+  const badges = supplierBadges(profile);
+  const rating = ratingSummary(profile.ratingSum, profile.ratingCount);
 
   return (
     <div className="space-y-5">
+      <SupplierTabs active="products" todo={data.ordersToFulfil} />
       <PageTitle
         title={profile.businessName}
         subtitle={profile.campus ? `Supplier · ${profile.campus.shortName}` : "Supplier"}
@@ -35,19 +41,61 @@ export default async function SupplierPage({ searchParams }: PageProps<"/supplie
 
       {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
       {profile.kycStatus !== "VERIFIED" && (
-        <Alert tone="warning">Verify your identity (BVN or NIN) before you can receive payouts. Your earnings are kept safe until then.</Alert>
+        <Alert tone="warning">
+          {profile.kycStatus === "PENDING"
+            ? "We're checking your identity. We'll text you when it's done; then you can withdraw."
+            : "Verify your identity (BVN or NIN) before you can withdraw. Your earnings are kept safe until then."}{" "}
+          {profile.kycStatus !== "PENDING" && (
+            <Link href="/supplier/verify" className="font-semibold underline">
+              Verify now
+            </Link>
+          )}
+        </Alert>
       )}
-      {profile.isPaused && <Alert tone="info">Your store is paused. Buyers can see your products but can&apos;t order.</Alert>}
+      {data.openDisputes > 0 && (
+        <Alert tone="warning">
+          A buyer reported a problem with {data.openDisputes === 1 ? "an order" : `${data.openDisputes} orders`}.{" "}
+          <Link href="/supplier/orders" className="font-semibold underline">
+            Give your side
+          </Link>
+        </Alert>
+      )}
+      {data.takenDown.map((p) => (
+        <Alert key={p.id} tone="error">
+          CampusPlug took down &ldquo;{p.title}&rdquo;: {p.moderationNote}
+        </Alert>
+      ))}
+
+      <ShopPauseForm isPaused={profile.isPaused} pauseMessage={profile.pauseMessage} reopenOn={profile.pausedUntil ? lagosDate(profile.pausedUntil) : null} />
+
+      {(badges.length > 0 || rating) && (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-stone-700">
+          {badges.map((b) => (
+            <Badge key={b} tone="brand">
+              {BADGE_LABEL[b]}
+            </Badge>
+          ))}
+          {rating && (
+            <span>
+              ★ {rating.average.toFixed(1)} from {rating.count} {rating.count === 1 ? "rating" : "ratings"}
+            </span>
+          )}
+        </p>
+      )}
 
       <section aria-label="Summary" className="grid grid-cols-2 gap-3">
-        <Stat label="Orders to fulfil" value={data.ordersToFulfil} />
+        <Link href="/supplier/orders" className="block rounded-2xl hover:ring-2 hover:ring-brand-500">
+          <Stat label="Orders to fulfil" value={data.ordersToFulfil} hint="See orders →" />
+        </Link>
         <Stat label="Low stock" value={data.lowStock} hint={`${LOW_STOCK_THRESHOLD} or fewer left`} />
         <Stat
           label={owes ? "You owe" : "Available earnings"}
           value={formatNaira(Math.abs(data.availableKobo))}
           hint={owes ? "Resellers' profit on pay-on-delivery orders" : undefined}
         />
-        <Stat label="Pending payouts" value={formatNaira(data.pendingPayoutsKobo)} />
+        <Link href="/payouts" className="block rounded-2xl hover:ring-2 hover:ring-brand-500">
+          <Stat label="Pending payouts" value={formatNaira(data.pendingPayoutsKobo)} hint="Withdraw →" />
+        </Link>
       </section>
 
       <Card className="space-y-2">
@@ -108,4 +156,9 @@ export default async function SupplierPage({ searchParams }: PageProps<"/supplie
       </section>
     </div>
   );
+}
+
+/** YYYY-MM-DD in Lagos, for a date input and "until" text. */
+function lagosDate(d: Date) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }

@@ -86,6 +86,14 @@ describe("role-based access", () => {
     expect(safeNextPath("/\\evil.example")).toBe("/dashboard");
     expect(safeNextPath("/api/account")).toBe("/dashboard");
     expect(safeNextPath(undefined)).toBe("/dashboard");
+    // Browsers strip tabs and newlines, which would turn these into //evil.example (security review, M7).
+    expect(safeNextPath("/\t/evil.example")).toBe("/dashboard");
+    expect(safeNextPath("/\n/evil.example")).toBe("/dashboard");
+    expect(safeNextPath("/\r\n/evil.example")).toBe("/dashboard");
+    expect(safeNextPath(decodeURIComponent("/%09/evil.example"))).toBe("/dashboard");
+    expect(safeNextPath("/./api/account")).toBe("/dashboard");
+    expect(safeNextPath("/reseller/../login")).toBe("/dashboard");
+    expect(safeNextPath("/o/abc#top")).toBe("/o/abc#top");
   });
 });
 
